@@ -3,7 +3,8 @@ add_library(mdp_feedhandler
         src/WebSocketConn.cpp
         src/MarketFeed.cpp
         src/FeedConnection.cpp
-        include/feedhandler/FeedConnection.h)
+        include/feedhandler/FeedConnection.h
+        ../common/Trade.h)
 target_include_directories(mdp_feedhandler
         PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(mdp_feedhandler
