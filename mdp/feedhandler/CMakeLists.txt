@@ -4,7 +4,9 @@ add_library(mdp_feedhandler
         src/MarketFeed.cpp
         src/FeedConnection.cpp
         include/feedhandler/FeedConnection.h
-        ../common/Trade.h)
+        ../common/Trade.h
+        ../venues/coinbase/CoinbaseParser.cpp
+        ../venues/coinbase/CoinbaseParser.h)
 target_include_directories(mdp_feedhandler
         PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(mdp_feedhandler

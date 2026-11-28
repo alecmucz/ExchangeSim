@@ -1,13 +1,13 @@
 #pragma once
 
-#include "FeedConnection.h"
+#include "WebSocketConn.h"
 
 namespace mdp::feedhandler{
 class MarketFeed{
 private:
-    FeedConnection conn;
+    WebSocketConn conn;
 
-    public:
+public:
 };
 }
 
