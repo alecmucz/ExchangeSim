@@ -11,3 +11,8 @@ protobuf_generate(
         PROTOS ${MDP_PROTO_DIR}/marketdata/trade.proto
         IMPORT_DIRS ${MDP_PROTO_DIR}
         PROTOC_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR})
+
+# Common Types
+add_library(mdp_common INTERFACE)
+target_include_directories(mdp_common
+        INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})

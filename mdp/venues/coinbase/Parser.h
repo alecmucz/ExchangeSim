@@ -1,11 +1,28 @@
 #pragma once
 
+#include "simdjson.h"
+#include <Trade.h>
+#include <chrono>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
 namespace mdp::coinbase{
-class Parser{
-private:
+    enum class Channel : std::uint8_t { Nil, MarketTrades, Heartbeats, Subscriptions };
+    enum class Event   : std::uint8_t { NONE, SNAPSHOT, UPDATE };
 
-public:
+    struct Envelope {
+        std::uint64_t sequence_num;
+        std::chrono::sys_time<std::chrono::nanoseconds> ts_sent;
+        Channel channel;
+        Event event;
+    };
 
+    class Parser{
+    private:
+        simdjson::ondemand::parser parser;
 
-};
+    public:
+        Envelope decode(std::string_view input, std::vector<Trade>& buffer);
+    };
 }
