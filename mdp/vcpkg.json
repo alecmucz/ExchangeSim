@@ -4,7 +4,7 @@
     "protobuf",
     "boost-beast",
     "openssl",
-    "libpq",
+    "libpqxx",
     "simdjson",
     "gtest"
   ],

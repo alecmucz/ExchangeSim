@@ -1,0 +1,36 @@
+\connect exchangesim_marketdata
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+
+CREATE TYPE instrument_status AS ENUM ('active', 'inactive', 'deprecated');
+CREATE TYPE asset_class AS ENUM ('crypto', 'stock');
+
+CREATE TABLE subscriptions
+(
+    venue       TEXT        NOT NULL,
+    base_asset  TEXT        NOT NULL,
+    quote_asset TEXT        NOT NULL DEFAULT 'USD',
+    enabled     BOOLEAN     NOT NULL DEFAULT true,
+    ts_added    TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    CONSTRAINT pk_subscriptions PRIMARY KEY (venue, base_asset, quote_asset)
+);
+
+CREATE TABLE instruments
+(
+    instrument_id  INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    venue          TEXT              NOT NULL,
+    raw_symbol     TEXT              NOT NULL,
+    asset_class    asset_class       NOT NULL,
+    base_asset     TEXT              NOT NULL,
+    quote_asset    TEXT              NOT NULL,
+    price_scale    SMALLINT          NOT NULL CHECK (price_scale BETWEEN 0 AND 18),
+    size_scale     SMALLINT          NOT NULL CHECK (size_scale BETWEEN 0 AND 18),
+    tick_size      BIGINT            NOT NULL CHECK (tick_size > 0),
+    lot_size       BIGINT            NOT NULL CHECK (lot_size > 0),
+    min_order_size BIGINT            NOT NULL CHECK (min_order_size > 0),
+    status         instrument_status NOT NULL DEFAULT 'active',
+    ts_updated     TIMESTAMPTZ       NOT NULL DEFAULT now(),
+
+    CONSTRAINT uq_instruments_venue_raw_symbol UNIQUE (venue, raw_symbol),
+    CONSTRAINT uq_instruments_venue_pair UNIQUE (venue, base_asset, quote_asset)
+);

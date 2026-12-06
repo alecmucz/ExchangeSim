@@ -13,8 +13,10 @@ find_package(Protobuf CONFIG REQUIRED)
 find_package(boost_beast CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(simdjson CONFIG REQUIRED)
+find_package(libpqxx CONFIG REQUIRED)
 
 # Components
 add_subdirectory(common)
 add_subdirectory(feedhandler)
-add_subdirectory(venues)
+add_subdirectory(vendor)
+add_subdirectory(secmaster)
