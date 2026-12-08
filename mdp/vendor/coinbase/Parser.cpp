@@ -29,11 +29,15 @@ namespace mdp::coinbase{
                :                      Event::NONE;
 
             for (auto t: event["trades"]){
+                auto it = instrument_map.find(std::string(t["product_id"].get_string().value()));
+                if (it == instrument_map.end()) continue;
+                const Instrument& inst = it->second;
+
                 Trade trade{};
-                trade.product_id = t["product_id"].get_string().value();
+                trade.instrument_id = inst.instrument_id;
                 trade.trade_id   = t["trade_id"].get_uint64_in_string();
-                trade.price      = t["price"].get_string().value();;
-                trade.quantity   = t["size"].get_string().value();;
+                trade.price      = 0;   // ToDo: task 7, fixed point at inst.price_scale
+                trade.size       = 0;   // ToDo: task 7, fixed point at inst.size_scale
 
                 std::ispanstream time_in{t["time"].get_string().value()};
                 time_in >> std::chrono::parse("%FT%TZ", trade.ts_event);

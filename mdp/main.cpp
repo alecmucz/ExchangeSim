@@ -23,7 +23,6 @@ int main() {
     std::signal(SIGINT, on_signal);   // Ctrl-C
     std::signal(SIGTERM, on_signal);  // docker stop / kill
 
-    mdp::coinbase::Parser parser;
     std::vector<mdp::Trade> buffer;
 
     try {
@@ -59,7 +58,7 @@ int main() {
             return 1;
         }
         std::cout << "loaded " << instruments.size() << " instruments:" << loaded << '\n';
-
+        mdp::coinbase::Parser parser{instruments};
         mdp::feedhandler::WebSocketConn conn{"advanced-trade-ws.coinbase.com", 443, "/"};
         conn.connect();
         conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"heartbeats"})");
@@ -69,8 +68,8 @@ int main() {
             std::cout << "seq=" << env.sequence_num << " ts_sent=" << env.ts_sent
                       << " trades=" << buffer.size() << '\n';
             for (const auto& t : buffer)
-                std::cout << "  " << t.product_id << " " << t.trade_id << " " << t.ts_event << " "
-                << t.price << " " << t.quantity << " " << static_cast<int>(t.side) << '\n';
+                std::cout << "  " << t.instrument_id << " " << t.trade_id << " " << t.ts_event << " "
+                << t.price << " " << t.size << " " << static_cast<int>(t.side) << '\n';
         }
         conn.close();
         std::cout << "FeedHandler Shutdown" << '\n';
