@@ -8,6 +8,8 @@
 #include <vector>
 
 namespace mdp::coinbase{
+    inline constexpr std::string_view VENUE = "coinbase";
+
     enum class Channel : std::uint8_t { Nil, MarketTrades, Heartbeats, Subscriptions };
     enum class Event   : std::uint8_t { NONE, SNAPSHOT, UPDATE };
 

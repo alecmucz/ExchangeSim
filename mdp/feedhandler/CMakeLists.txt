@@ -13,6 +13,6 @@ target_compile_options(mdp_feedhandler
 # Main
 add_executable(feedhandler ../main.cpp)
 target_link_libraries(feedhandler
-        PRIVATE mdp_feedhandler mdp_vendor_coinbase)
+        PRIVATE mdp_feedhandler mdp_vendor_coinbase libpqxx::pqxx)
 target_compile_options(feedhandler
         PRIVATE -Wall -Wextra -Wpedantic)

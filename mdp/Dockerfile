@@ -21,5 +21,9 @@ RUN cmake -S . -B build && cmake --build build
 
 FROM ubuntu:26.04 AS feedhandler
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /src/mdp/build/feedhandler/feedhandler /usr/local/bin/feedhandler
 ENTRYPOINT ["feedhandler"]
