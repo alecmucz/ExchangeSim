@@ -5,7 +5,6 @@
 #include <unordered_map>
 
 namespace mdp{
-// One row of the secmaster instruments table, keyed by raw_symbol in InstrumentMap
 struct Instrument {
     std::int32_t    instrument_id;
     std::int16_t    price_scale;

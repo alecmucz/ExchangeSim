@@ -3,9 +3,10 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 
 CREATE TYPE instrument_status AS ENUM ('active', 'inactive', 'deprecated');
 CREATE TYPE asset_class AS ENUM ('crypto', 'stock');
+CREATE TYPE side as ENUM ('buy','sell','unknown');
 
-CREATE TABLE subscriptions
-(
+-- SecMaster Tables ----------------------------------------------------------------
+CREATE TABLE subscriptions (
     venue       TEXT        NOT NULL,
     base_asset  TEXT        NOT NULL,
     quote_asset TEXT        NOT NULL DEFAULT 'USD',
@@ -15,8 +16,7 @@ CREATE TABLE subscriptions
     CONSTRAINT pk_subscriptions PRIMARY KEY (venue, base_asset, quote_asset)
 );
 
-CREATE TABLE instruments
-(
+CREATE TABLE instruments (
     instrument_id  INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     venue          TEXT              NOT NULL,
     raw_symbol     TEXT              NOT NULL,
@@ -34,3 +34,20 @@ CREATE TABLE instruments
     CONSTRAINT uq_instruments_venue_raw_symbol UNIQUE (venue, raw_symbol),
     CONSTRAINT uq_instruments_venue_pair UNIQUE (venue, base_asset, quote_asset)
 );
+
+-- Trades Hypertable ---------------------------------------------------------------
+CREATE TABLE trades
+(
+    ts_event      BIGINT   NOT NULL,
+    ts_recv       BIGINT   NOT NULL,
+    instrument_id INTEGER  NOT NULL,
+    trade_id      BIGINT   NOT NULL,
+    price         BIGINT   NOT NULL CHECK (price > 0),
+    size          BIGINT   NOT NULL CHECK (size > 0),
+    side          side     NOT NULL DEFAULT 'unknown',
+
+    CONSTRAINT fk_trades_instrument FOREIGN KEY (instrument_id) REFERENCES instruments (instrument_id),
+    CONSTRAINT uq_trades_instrument_trade UNIQUE (instrument_id, trade_id, ts_event)
+);
+
+SELECT create_hypertable('trades', by_range('ts_event', 86400000000000));

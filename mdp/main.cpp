@@ -33,7 +33,6 @@ int main() {
             return 1;
         }
 
-        // Subscribed and active instruments for this venue
         mdp::InstrumentMap instruments;
         std::string product_ids;
         std::string loaded;
