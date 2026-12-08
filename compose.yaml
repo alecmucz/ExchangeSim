@@ -15,6 +15,14 @@ services:
       timeout: 3s
       retries: 10
 
+  secmaster-loader:
+    build: ./mdp/secmaster
+    environment:
+      MARKETDATA_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASS}@db:5432/exchangesim_marketdata
+    depends_on:
+      db:
+        condition: service_healthy
+
   feedhandler:
     build:
       context: ./mdp
@@ -24,6 +32,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      secmaster-loader:
+        condition: service_completed_successfully
 
   backend:
     profiles: ["app"]

@@ -35,5 +35,13 @@ schemas/postgres/data/
 .DS_Store
 
 # logs
-*.logmdp/build/
+*.log
+
+# mdp
+mdp/build/
 mdp/vcpkg_installed/
+
+# python
+__pycache__/
+.venv/
+.pytest_cache/
