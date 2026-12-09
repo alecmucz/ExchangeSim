@@ -28,6 +28,6 @@ namespace mdp::coinbase{
 
     public:
         explicit Parser(const InstrumentMap& inst_map) : instrument_map(inst_map) {};
-        Envelope decode(std::string_view input, std::vector<Trade>& buffer);
+        Envelope decode(std::string_view input, std::vector<Trade>& buffer, std::chrono::sys_time<std::chrono::nanoseconds> ts_recv);
     };
 }

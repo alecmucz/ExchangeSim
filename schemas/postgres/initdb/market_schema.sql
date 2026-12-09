@@ -51,3 +51,13 @@ CREATE TABLE trades
 );
 
 SELECT create_hypertable('trades', by_range('ts_event', 86400000000000));
+
+CREATE VIEW trades_decimal AS
+SELECT to_timestamp(t.ts_event / 1e9)                      AS time,
+       i.raw_symbol                                        AS symbol,
+       t.trade_id,
+       trim_scale(t.price / 10::numeric ^ i.price_scale)   AS price,
+       trim_scale(t.size  / 10::numeric ^ i.size_scale)    AS size,
+       t.side
+FROM trades t
+         JOIN instruments i USING (instrument_id);
