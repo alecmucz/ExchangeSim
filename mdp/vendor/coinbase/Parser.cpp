@@ -2,7 +2,7 @@
 #include <spanstream>
 
 namespace mdp::coinbase{
-    Envelope Parser::decode(std::string_view input, std::vector<Trade>& buffer){
+    Envelope Parser::decode(std::string_view input, std::vector<Trade>& buffer, std::chrono::sys_time<std::chrono::nanoseconds> ts_recv){
         buffer.clear();
         simdjson::padded_string json(input);
         simdjson::ondemand::document doc = parser.iterate(json);
@@ -36,12 +36,46 @@ namespace mdp::coinbase{
                 Trade trade{};
                 trade.instrument_id = inst.instrument_id;
                 trade.trade_id   = t["trade_id"].get_uint64_in_string();
-                trade.price      = 0;   // ToDo: task 7, fixed point at inst.price_scale
-                trade.size       = 0;   // ToDo: task 7, fixed point at inst.size_scale
+
+                {   // price
+                    std::string_view px = t["price"].get_string().value();
+                    auto dot = px.find('.');
+                    std::string_view whole = px.substr(0, dot);
+                    std::string_view frac  = dot == std::string_view::npos ? "" : px.substr(dot + 1);
+                    std::size_t k = static_cast<std::size_t>(inst.price_scale);
+                    if (frac.size() > k) continue;
+
+                    std::array<char, 40> digits{};
+                    std::size_t n = 0;
+                    for (char c : whole) digits[n++] = c;
+                    for (char c : frac)  digits[n++] = c;
+                    for (std::size_t i = frac.size(); i < k; ++i) digits[n++] = '0';
+
+                    auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + n, trade.price);
+                    if (ec != std::errc{} || ptr != digits.data() + n) continue;
+                }
+
+                {   // size
+                    std::string_view sz = t["size"].get_string().value();
+                    auto dot = sz.find('.');
+                    std::string_view whole = sz.substr(0, dot);
+                    std::string_view frac  = dot == std::string_view::npos ? "" : sz.substr(dot + 1);
+                    std::size_t k = static_cast<std::size_t>(inst.size_scale);
+                    if (frac.size() > k) continue;
+
+                    std::array<char, 40> digits{};
+                    std::size_t n = 0;
+                    for (char c : whole) digits[n++] = c;
+                    for (char c : frac)  digits[n++] = c;
+                    for (std::size_t i = frac.size(); i < k; ++i) digits[n++] = '0';
+
+                    auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + n, trade.size);
+                    if (ec != std::errc{} || ptr != digits.data() + n) continue;
+                }
 
                 std::ispanstream time_in{t["time"].get_string().value()};
                 time_in >> std::chrono::parse("%FT%TZ", trade.ts_event);
-
+                trade.ts_recv = ts_recv;
                 std::string_view side = t["side"].get_string();
                 trade.side = side == "BUY"  ? Trade::Side::SELL
                            : side == "SELL" ? Trade::Side::BUY

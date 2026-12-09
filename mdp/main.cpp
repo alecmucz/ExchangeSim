@@ -35,8 +35,8 @@ int main() {
         mdp::InstrumentMap instruments;
         std::string product_ids;
         std::string loaded;
+        pqxx::connection db{dsn};
         {
-            pqxx::connection db{dsn};
             pqxx::read_transaction tx{db};
             for (auto [raw_symbol, id, price_scale, size_scale] :
                  tx.query<std::string, std::int32_t, std::int16_t, std::int16_t>(R"(
@@ -58,18 +58,50 @@ int main() {
             return 1;
         }
         std::cout << "loaded " << instruments.size() << " instruments:" << loaded << '\n';
+        {
+            pqxx::work tx{db};
+            tx.exec("SET statement_timeout = '5s'");
+            tx.commit();
+        }
+        // Snapshot trades are replayed on every (re)subscribe; ON CONFLICT DO NOTHING drops the overlap
+        db.prepare("insert_trade", R"(
+            INSERT INTO trades (ts_event, ts_recv, instrument_id, trade_id, price, size, side)
+            VALUES ($1, $2, $3, $4, $5, $6, $7::side)
+            ON CONFLICT DO NOTHING)");
         mdp::coinbase::Parser parser{instruments};
         mdp::feedhandler::WebSocketConn conn{"advanced-trade-ws.coinbase.com", 443, "/"};
         conn.connect();
         conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"heartbeats"})");
         conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"market_trades"})");
         while (!stop_requested) {
-            auto env = parser.decode(conn.next(), buffer);
+            std::string frame = conn.next();
+            auto ts_recv = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
+            auto env = parser.decode(frame, buffer, ts_recv);
             std::cout << "seq=" << env.sequence_num << " ts_sent=" << env.ts_sent
                       << " trades=" << buffer.size() << '\n';
             for (const auto& t : buffer)
-                std::cout << "  " << t.instrument_id << " " << t.trade_id << " " << t.ts_event << " "
-                << t.price << " " << t.size << " " << static_cast<int>(t.side) << '\n';
+                for (const auto& [symbol, inst] : instruments)
+                    if (inst.instrument_id == t.instrument_id) {
+                        std::int64_t pd = 1;  for (int i = 0; i < inst.price_scale; ++i) pd *= 10;
+                        std::uint64_t sd = 1; for (int i = 0; i < inst.size_scale;  ++i) sd *= 10;
+                        std::cout << "  " << symbol << ' ' << t.trade_id << ' ' << t.ts_event << ' '
+                            << t.price / pd << '.' << std::setw(inst.price_scale) << std::setfill('0') << t.price % pd << ' '
+                            << t.size / sd  << '.' << std::setw(inst.size_scale)  << std::setfill('0') << t.size % sd  << '\n';
+                    }
+            // ToDo: batch per frame (unnest / COPY) and move off the read loop (queue + writer thread)
+            if (!buffer.empty()) {
+                pqxx::work tx{db};
+                for (const auto& t : buffer) {
+                    std::string_view side = t.side == mdp::Trade::Side::BUY  ? "buy"
+                                          : t.side == mdp::Trade::Side::SELL ? "sell"
+                                          :                                    "unknown";
+                    tx.exec(pqxx::prepped{"insert_trade"},
+                            pqxx::params{t.ts_event.time_since_epoch().count(), t.ts_recv.time_since_epoch().count(),
+                                         t.instrument_id, static_cast<std::int64_t>(t.trade_id),
+                                         t.price, static_cast<std::int64_t>(t.size), side});
+                }
+                tx.commit();
+            }
         }
         conn.close();
         std::cout << "FeedHandler Shutdown" << '\n';
