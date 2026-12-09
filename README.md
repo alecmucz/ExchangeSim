@@ -23,10 +23,19 @@ Paper trading. Orders fill at the live market price, so there's no matching engi
 |-------------|-----------------------------------|
 | `backend/`  | Spring Boot API                   |
 | `frontend/` | React app                         |
-| `mdp/`      | Market Data Platform (C++)        |
+| `mdp/`      | Market Data Platform (C++ feed handler, Python secmaster) |
 | `engine/`   | Matching Engine (C++) (not started)     |
-| `_postgres` | Schemas for ledger and market data |
+| `schemas/`  | Postgres + Protobuf schemas       |
 
 ## Status
 
-Early. Currently focused on market data injestion.
+Early. Currently focused on market data ingestion.
+
+## Run it
+
+```sh
+cp .env.example .env            # set POSTGRES_USER / POSTGRES_PASS
+docker compose up -d --build    # db -> secmaster-loader -> feedhandler
+docker compose exec db psql -U "$POSTGRES_USER" -d exchangesim_marketdata \
+  -c 'SELECT * FROM trades_decimal ORDER BY time DESC LIMIT 10;'
+```

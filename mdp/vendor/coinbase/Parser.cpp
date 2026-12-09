@@ -1,5 +1,7 @@
 #include <coinbase/Parser.h>
 #include <spanstream>
+#include <array>
+#include <charconv>
 
 namespace mdp::coinbase{
     Envelope Parser::decode(std::string_view input, std::vector<Trade>& buffer, std::chrono::sys_time<std::chrono::nanoseconds> ts_recv){
@@ -76,6 +78,8 @@ namespace mdp::coinbase{
                 std::ispanstream time_in{t["time"].get_string().value()};
                 time_in >> std::chrono::parse("%FT%TZ", trade.ts_event);
                 trade.ts_recv = ts_recv;
+
+                // Coinbase sends the maker side; store the aggressor (opposite)
                 std::string_view side = t["side"].get_string();
                 trade.side = side == "BUY"  ? Trade::Side::SELL
                            : side == "SELL" ? Trade::Side::BUY

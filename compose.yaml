@@ -29,6 +29,7 @@ services:
       target: feedhandler
       additional_contexts:
         proto: ./schemas/proto
+    restart: on-failure
     environment:
       MARKETDATA_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASS}@db:5432/exchangesim_marketdata
     depends_on:

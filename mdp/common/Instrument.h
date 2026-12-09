@@ -15,7 +15,7 @@ struct Instrument {
  * string_view key to be used and skip a possible heap allocation.
  * Determine the necessity of this optimization as
  * std::string raw_symbol should always be small enough for
- * Small String Optimization.                                   */
+ * Small String Optimization (15 chars in libstdc++).            */
 
 using InstrumentMap = std::unordered_map<std::string, Instrument>;
 }
