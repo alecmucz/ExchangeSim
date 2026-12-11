@@ -17,7 +17,7 @@ RUN ${VCPKG_ROOT}/vcpkg install --x-install-root=build/vcpkg_installed
 
 COPY --from=proto . /src/schemas/proto
 COPY . .
-RUN cmake -S . -B build && cmake --build build
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fno-omit-frame-pointer" && cmake --build build
 
 FROM ubuntu:26.04 AS feedhandler
 
@@ -25,5 +25,5 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /src/mdp/build/feedhandler/feedhandler /usr/local/bin/feedhandler
-ENTRYPOINT ["feedhandler"]
+COPY --from=build /src/mdp/build/apps/feedhandler_coinbase /usr/local/bin/feedhandler_coinbase
+ENTRYPOINT ["feedhandler_coinbase"]

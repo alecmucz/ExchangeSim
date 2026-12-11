@@ -16,6 +16,9 @@ find_package(simdjson CONFIG REQUIRED)
 find_package(libpqxx CONFIG REQUIRED)
 
 # Components
+add_subdirectory(proto)
 add_subdirectory(common)
 add_subdirectory(feedhandler)
 add_subdirectory(vendor)
+add_subdirectory(tickerplant)
+add_subdirectory(apps)

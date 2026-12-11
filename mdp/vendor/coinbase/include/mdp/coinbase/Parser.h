@@ -1,12 +1,12 @@
 #pragma once
 
 #include "simdjson.h"
-#include <Trade.h>
+#include <mdp/common/Trade.h>
 #include <chrono>
 #include <cstdint>
 #include <string_view>
 #include <vector>
-#include <Instrument.h>
+#include <mdp/common/Instrument.h>
 
 namespace mdp::coinbase{
     inline constexpr std::string_view VENUE = "coinbase";

@@ -9,9 +9,9 @@
 #include <iomanip>
 #include <pqxx/pqxx>
 
-#include <Instrument.h>
-#include <feedhandler/WebSocketConn.h>
-#include <coinbase/Parser.h>
+#include <mdp/common/Instrument.h>
+#include <mdp/feedhandler/WebSocketConn.h>
+#include <mdp/coinbase/Parser.h>
 
 namespace {
     std::atomic<bool> stop_requested{false};
@@ -75,6 +75,7 @@ int main() {
         conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"market_trades"})");
         while (!stop_requested) {
             std::string frame = conn.next();
+            auto t0 = std::chrono::steady_clock::now();
             auto ts_recv = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
             auto env = parser.decode(frame, buffer, ts_recv);
             std::cout << "seq=" << env.sequence_num << " ts_sent=" << env.ts_sent
@@ -101,6 +102,9 @@ int main() {
                                          t.price, static_cast<std::int64_t>(t.size), side});
                 }
                 tx.commit();
+                auto t1 = std::chrono::steady_clock::now();
+                std::cout << "  latency_us=" << std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
+                          << " trades=" << buffer.size() << '\n';
             }
         }
         conn.close();
