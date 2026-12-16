@@ -10,8 +10,7 @@
 #include <pqxx/pqxx>
 
 #include <mdp/common/Instrument.h>
-#include <mdp/feedhandler/WebSocketConn.h>
-#include <mdp/coinbase/Parser.h>
+#include <mdp/coinbase/Feed.h>
 
 namespace {
     std::atomic<bool> stop_requested{false};
@@ -33,7 +32,6 @@ int main() {
         }
 
         mdp::InstrumentMap instruments;
-        std::string product_ids;
         std::string loaded;
         pqxx::connection db{dsn};
         {
@@ -45,9 +43,6 @@ int main() {
                     JOIN subscriptions s USING (venue, base_asset, quote_asset)
                     WHERE i.venue = $1 AND s.enabled AND i.status = 'active'
                     ORDER BY i.raw_symbol)", pqxx::params{mdp::coinbase::VENUE})) {
-                product_ids += product_ids.empty() ? "\"" : ",\"";
-                product_ids += raw_symbol;
-                product_ids += '"';
                 loaded += ' ' + raw_symbol + '=' + std::to_string(id);
                 instruments.emplace(std::move(raw_symbol), mdp::Instrument{id, price_scale, size_scale});
             }
@@ -68,18 +63,12 @@ int main() {
             INSERT INTO trades (ts_event, ts_recv, instrument_id, trade_id, price, size, side)
             VALUES ($1, $2, $3, $4, $5, $6, $7::side)
             ON CONFLICT DO NOTHING)");
-        mdp::coinbase::Parser parser{instruments};
-        mdp::feedhandler::WebSocketConn conn{"advanced-trade-ws.coinbase.com", 443, "/"};
-        conn.connect();
-        conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"heartbeats"})");
-        conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"market_trades"})");
+        mdp::coinbase::Feed feed{"advanced-trade-ws.coinbase.com", 443, "/", instruments};
+        feed.connect();
         while (!stop_requested) {
-            std::string frame = conn.next();
+            feed.next(buffer);
             auto t0 = std::chrono::steady_clock::now();
-            auto ts_recv = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
-            auto env = parser.decode(frame, buffer, ts_recv);
-            std::cout << "seq=" << env.sequence_num << " ts_sent=" << env.ts_sent
-                      << " trades=" << buffer.size() << '\n';
+            std::cout << "trades=" << buffer.size() << '\n';
             for (const auto& t : buffer)
                 for (const auto& [symbol, inst] : instruments)
                     if (inst.instrument_id == t.instrument_id) {
@@ -107,7 +96,7 @@ int main() {
                           << " trades=" << buffer.size() << '\n';
             }
         }
-        conn.close();
+        feed.close();
         std::cout << "FeedHandler Shutdown" << '\n';
     } catch (const std::exception& e) {
         std::cerr << "feedhandler error: " << e.what() << '\n';

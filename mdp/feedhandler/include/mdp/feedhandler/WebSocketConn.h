@@ -26,7 +26,7 @@ public:
     WebSocketConn(std::string host, uint16_t port, std::string path);
     void connect();
     void send(std::string_view message);
-    std::string next();
+    std::string read();
     void close();
 
 };

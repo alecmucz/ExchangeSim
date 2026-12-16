@@ -1,11 +1,12 @@
-   #pragma once
+#pragma once
 
-#include <mdp/feedhandler/WebSocketConn.h>
+#include <mdp/feedhandler/VenueFeed.h>
 
 namespace mdp::feedhandler{
+template <VenueFeed F, typename Downstream>
 class MarketFeed{
 private:
-    WebSocketConn conn;
+    F feed;
 
 public:
 };

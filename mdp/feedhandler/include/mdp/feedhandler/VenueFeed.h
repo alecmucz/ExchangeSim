@@ -1,11 +1,14 @@
-// #pragma once
-//
-// #include <concepts>
-// #include <cstdint>
-// #include <string>
-//
-// namespace mdp::feedhandler{
-//
-// template<class T>
-// concept FeedConnection = requires(T c ) {}
-// }
+#pragma once
+
+#include <vector>
+#include <mdp/common/Trade.h>
+
+namespace mdp::feedhandler{
+
+template<class F>
+concept VenueFeed = requires(F f, std::vector<Trade>& out){
+    f.connect();
+    f.next(out);
+    f.close();
+};
+}

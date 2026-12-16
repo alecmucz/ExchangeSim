@@ -42,7 +42,7 @@ namespace mdp::feedhandler{
         ws.write(net::buffer(message));
     }
 
-    std::string WebSocketConn::next(){
+    std::string WebSocketConn::read(){
         buffer.clear();
         ws.read(buffer);
         return beast::buffers_to_string(buffer.data());
