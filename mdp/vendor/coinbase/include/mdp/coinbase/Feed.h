@@ -6,7 +6,7 @@
 #include <mdp/common/Instrument.h>
 #include <mdp/common/Trade.h>
 #include <mdp/coinbase/Parser.h>
-#include <mdp/feedhandler/VenueFeed.h>
+#include <mdp/feedhandler/MarketDataSource.h>
 #include <mdp/feedhandler/WebSocketConn.h>
 
 namespace mdp::coinbase{
@@ -26,5 +26,5 @@ public:
 
 };
 
-static_assert(feedhandler::VenueFeed<Feed>);
+static_assert(feedhandler::MarketDataSource<Feed>);
 }
