@@ -27,9 +27,10 @@ public:
             while (!stop.load()) {
                 trades.clear();
                 feed.next(trades);
-                if (!trades.empty()) downstream.publish(trades);
+                if (!trades.empty())
+                    downstream.publish(trades);
             }
-        } catch (std::exception& e) {
+        } catch (...) {
             feed.close();
             throw;
         }
