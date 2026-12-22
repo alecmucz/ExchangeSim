@@ -1,7 +1,6 @@
 {
   "name": "mdp",
   "dependencies": [
-    "protobuf",
     "boost-beast",
     "openssl",
     "libpqxx",

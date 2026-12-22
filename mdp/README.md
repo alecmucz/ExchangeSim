@@ -4,7 +4,7 @@ Two processes make up the market data platform.
 
 The **secmaster loader** (Python, `secmaster/`) turns subscriptions into instruments. For each enabled subscription that doesn't have an instrument yet, it looks the pair up in Coinbase's products API and stores its price and size scales. Pairs that Coinbase doesn't list as tradable spot products stay pending. It's safe to re-run, and it exits when it's done.
 
-The **feed handler** (C++26, `apps/`, `vendor/coinbase/`, `feedhandler/`) loads the instruments once at startup, connects to Coinbase over a TLS WebSocket (Boost.Beast) and subscribes to `market_trades` and `heartbeats`. Each frame is decoded with simdjson and written in one transaction: `BEGIN`, an `INSERT` per trade, `COMMIT`.
+The **feed handler** (C++26, `apps/`, `venue`, `feedhandler/`) loads the instruments once at startup, connects to Coinbase over a TLS WebSocket (Boost.Beast) and subscribes to `market_trades` and `heartbeats`. Each frame is decoded with simdjson and written in one transaction: `BEGIN`, an `INSERT` per trade, `COMMIT`.
 
 One frame in the feed handler's log (December 9 build; current master prints a shorter format):
 
@@ -53,7 +53,7 @@ flowchart LR
     style feed fill:#f7f9fc,stroke:#777,stroke-dasharray:4 3
 ```
 
-`tickerplant/` and `proto/` are stubs for [Stage 2](#stage-2-target).
+`tickerplant/` is a stub for [Stage 2](#stage-2-target).
 
 ## Design
 

@@ -15,7 +15,6 @@ WORKDIR /src/mdp
 COPY vcpkg.json ./
 RUN ${VCPKG_ROOT}/vcpkg install --x-install-root=build/vcpkg_installed
 
-COPY --from=proto . /src/schemas/proto
 COPY . .
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fno-omit-frame-pointer" && cmake --build build
 
