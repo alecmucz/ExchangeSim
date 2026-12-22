@@ -1,28 +1,62 @@
+
 #include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <format>
 #include <iostream>
+#include <span>
 #include <string>
-#include <vector>
-#include <iomanip>
+#include <utility>
 #include <pqxx/pqxx>
 
 #include <mdp/common/Instrument.h>
 #include <mdp/coinbase/Feed.h>
+#include <mdp/feedhandler/MarketFeed.h>
+#include <mdp/storage/TradeWriter.h>
 
 namespace {
+    constexpr bool DEBUG_TRADES = true;
+
     std::atomic<bool> stop_requested{false};
     static_assert(std::atomic<bool>::is_always_lock_free);
     void on_signal(int) { stop_requested.store(true, std::memory_order_relaxed); }
+
+    struct DebugSink {
+        mdp::storage::TradeWriter& writer;
+        const mdp::InstrumentMap& instruments;
+
+        void publish(std::span<const mdp::Trade> trades) {
+            std::cout << "\nTrades: " << trades.size() << '\n';
+
+            for (const auto& t : trades) {
+                for (const auto& [symbol, inst] : instruments) {
+                    if (inst.instrument_id != t.instrument_id)
+                        continue;
+
+                    std::int64_t  pd = 1;
+                    std::uint64_t sd = 1;
+                    for (int i = 0; i < inst.price_scale; ++i) pd *= 10;
+                    for (int i = 0; i < inst.size_scale;  ++i) sd *= 10;
+
+                    std::cout << std::format(
+                        "  {:<10} | ID: {} | Time: {} | Price: {}.{:0{}} | Size: {}.{:0{}}\n",
+                        symbol, t.trade_id, t.ts_event,
+                        t.price / pd, t.price % pd, inst.price_scale,
+                        t.size  / sd, t.size  % sd, inst.size_scale);
+                    break;
+                }
+            }
+
+            writer.publish(trades);
+        }
+    };
 }
 
 int main() {
-    std::signal(SIGINT, on_signal);   // Ctrl-C
-    std::signal(SIGTERM, on_signal);  // docker stop / kill
-
-    std::vector<mdp::Trade> buffer;
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
 
     try {
         const char* dsn = std::getenv("MARKETDATA_DSN");
@@ -34,6 +68,7 @@ int main() {
         mdp::InstrumentMap instruments;
         std::string loaded;
         pqxx::connection db{dsn};
+
         {
             pqxx::read_transaction tx{db};
             for (auto [raw_symbol, id, price_scale, size_scale] :
@@ -47,57 +82,34 @@ int main() {
                 instruments.emplace(std::move(raw_symbol), mdp::Instrument{id, price_scale, size_scale});
             }
         }
+
         if (instruments.empty()) {
             std::cerr << "feedhandler error: no enabled, active " << mdp::coinbase::VENUE
                       << " instruments; add a subscription and run the secmaster loader\n";
             return 1;
         }
+
         std::cout << "loaded " << instruments.size() << " instruments:" << loaded << '\n';
+
         {
             pqxx::work tx{db};
             tx.exec("SET statement_timeout = '5s'");
             tx.commit();
         }
-        // Snapshot trades are replayed on every (re)subscribe; ON CONFLICT DO NOTHING drops the overlap
-        db.prepare("insert_trade", R"(
-            INSERT INTO trades (ts_event, ts_recv, instrument_id, trade_id, price, size, side)
-            VALUES ($1, $2, $3, $4, $5, $6, $7::side)
-            ON CONFLICT DO NOTHING)");
-        mdp::coinbase::Feed feed{"advanced-trade-ws.coinbase.com", 443, "/", instruments};
-        feed.connect();
-        while (!stop_requested) {
-            feed.next(buffer);
-            auto t0 = std::chrono::steady_clock::now();
-            std::cout << "trades=" << buffer.size() << '\n';
-            for (const auto& t : buffer)
-                for (const auto& [symbol, inst] : instruments)
-                    if (inst.instrument_id == t.instrument_id) {
-                        std::int64_t pd = 1;  for (int i = 0; i < inst.price_scale; ++i) pd *= 10;
-                        std::uint64_t sd = 1; for (int i = 0; i < inst.size_scale;  ++i) sd *= 10;
-                        std::cout << "  " << symbol << ' ' << t.trade_id << ' ' << t.ts_event << ' '
-                            << t.price / pd << '.' << std::setw(inst.price_scale) << std::setfill('0') << t.price % pd << ' '
-                            << t.size / sd  << '.' << std::setw(inst.size_scale)  << std::setfill('0') << t.size % sd  << '\n';
-                    }
-            // ToDo: batch per frame (unnest / COPY) and move off the read loop (queue + writer thread)
-            if (!buffer.empty()) {
-                pqxx::work tx{db};
-                for (const auto& t : buffer) {
-                    std::string_view side = t.side == mdp::Trade::Side::BUY  ? "buy"
-                                          : t.side == mdp::Trade::Side::SELL ? "sell"
-                                          :                                    "unknown";
-                    tx.exec(pqxx::prepped{"insert_trade"},
-                            pqxx::params{t.ts_event.time_since_epoch().count(), t.ts_recv.time_since_epoch().count(),
-                                         t.instrument_id, static_cast<std::int64_t>(t.trade_id),
-                                         t.price, static_cast<std::int64_t>(t.size), side});
-                }
-                tx.commit();
-                auto t1 = std::chrono::steady_clock::now();
-                std::cout << "  latency_us=" << std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()
-                          << " trades=" << buffer.size() << '\n';
-            }
+
+        mdp::coinbase::Feed source{"advanced-trade-ws.coinbase.com", 443, "/", instruments};
+        mdp::storage::TradeWriter sink{std::move(db)};
+
+        if constexpr (DEBUG_TRADES) {
+            DebugSink debugSink{sink, instruments};
+            mdp::feedhandler::MarketFeed marketFeed{source, debugSink};
+            marketFeed.run(stop_requested);
+        } else {
+            mdp::feedhandler::MarketFeed marketFeed{source, sink};
+            marketFeed.run(stop_requested);
         }
-        feed.close();
-        std::cout << "FeedHandler Shutdown" << '\n';
+
+        std::cout << "FeedHandler Shutdown\n";
     } catch (const std::exception& e) {
         std::cerr << "feedhandler error: " << e.what() << '\n';
         return 1;
