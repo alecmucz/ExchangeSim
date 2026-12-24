@@ -5,7 +5,6 @@
 
 using namespace mdp::coinbase;
 Envelope Parser::decode(std::string_view input, std::vector<Trade>& buffer, std::chrono::sys_time<std::chrono::nanoseconds> ts_recv){
-    buffer.clear();
     simdjson::padded_string json(input);
     simdjson::ondemand::document doc = parser.iterate(json);
     Event ev{Event::NONE};

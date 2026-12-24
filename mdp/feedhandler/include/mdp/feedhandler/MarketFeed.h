@@ -5,10 +5,25 @@
 #include <mdp/feedhandler/MarketDataSource.h>
 #include <mdp/feedhandler/MarketDataSink.h>
 
-/* MarketFeed is built via aggregation
- * ToDo: Variadic Forwarding Constructor
- * Allows it to create and own its member variables (composition)
+/*
+ * MarketFeed orchestrates a single market data pipeline/session
+ * between a Source to a downstream Sink.
+ *
+ * Holds non-owning references to both the source and sink (ie, aggregation);
+ * callers must ensure both outlive this instance.
+ * ToDo: Consider a Variadic Fowarding Constructor for in-place ownership (ie, composition)
+ *
+ * Reuses an internal trade buffer across polling iterations
+ * to avoid per-batch heap allocations on the hot path.
+ *
+ * Stop requests are observed between iterations, allowing in-flight
+ * batches to be submitted before termination.
+ *
+ * Ingestion and submission exceptions propagate after cleanup.
+ * The source is responsible for initialization cleanup and
+ * venue-specific connection management.
  */
+
 namespace mdp::feedhandler{
 template <MarketDataSource Source, MarketDataSink Sink>
 class MarketFeed{
@@ -22,13 +37,13 @@ public:
         : feed{feed}, downstream{downstream} {}
 
     void run(const std::atomic<bool>& stop) {
+        feed.connect();
         try {
-            feed.connect();
             while (!stop.load()) {
                 trades.clear();
                 feed.next(trades);
                 if (!trades.empty())
-                    downstream.publish(trades);
+                    downstream.submit(trades);
             }
         } catch (...) {
             feed.close();
@@ -38,5 +53,3 @@ public:
     }
 };
 }
-
-

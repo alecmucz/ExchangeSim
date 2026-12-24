@@ -17,7 +17,7 @@
 #include <mdp/storage/TradeWriter.h>
 
 namespace {
-    constexpr bool DEBUG_TRADES = true;
+    constexpr bool DEBUG_TRADES = true; // ToDo: Handle as Arg
 
     std::atomic<bool> stop_requested{false};
     static_assert(std::atomic<bool>::is_always_lock_free);
@@ -27,7 +27,7 @@ namespace {
         mdp::storage::TradeWriter& writer;
         const mdp::InstrumentMap& instruments;
 
-        void publish(std::span<const mdp::Trade> trades) {
+        void submit(std::span<const mdp::Trade> trades) {
             std::cout << "\nTrades: " << trades.size() << '\n';
 
             for (const auto& t : trades) {
@@ -49,7 +49,7 @@ namespace {
                 }
             }
 
-            writer.publish(trades);
+            writer.submit(trades);
         }
     };
 }

@@ -7,7 +7,7 @@
 #include <boost/beast/ssl/ssl_stream.hpp>
 #include <boost/asio/ssl.hpp>
 
-namespace mdp::feedhandler{
+namespace mdp::coinbase{
 namespace net   = boost::asio;
 namespace beast = boost::beast;
 using tcp = boost::asio::ip::tcp;
@@ -27,7 +27,7 @@ public:
     void connect();
     void send(std::string_view message);
     std::string read();
-    void close();
+    void close() noexcept;
 
 };
 }

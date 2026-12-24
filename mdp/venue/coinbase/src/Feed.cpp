@@ -2,18 +2,23 @@
 
 using namespace mdp::coinbase;
 
-void Feed::connect(){
-    conn.connect();
+void Feed::connect() {
+    try {
+        conn.connect();
 
-    std::string product_ids;
-    for (const auto& [symbol, inst] : instruments){
-        product_ids += product_ids.empty() ? "\"" : ",\"";
-        product_ids += symbol;
-        product_ids += "\"";
+        std::string product_ids;
+        for (const auto& [symbol, inst] : instruments) {
+            product_ids += product_ids.empty() ? "\"" : ",\"";
+            product_ids += symbol;
+            product_ids += "\"";
+        }
+
+        conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"heartbeats"})");
+        conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"market_trades"})");
+    } catch (...) {
+        conn.close();
+        throw;
     }
-
-    conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"heartbeats"})");
-    conn.send(R"({"type":"subscribe","product_ids":[)" + product_ids + R"(],"channel":"market_trades"})");
 }
 
 void Feed::next(std::vector<Trade>& trades){
@@ -22,6 +27,6 @@ void Feed::next(std::vector<Trade>& trades){
     parser.decode(frame, trades, ts_recv);
 }
 
-void Feed::close(){
+void Feed::close() noexcept{
     conn.close();
 }

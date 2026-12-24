@@ -6,13 +6,13 @@
 #include <mdp/common/Instrument.h>
 #include <mdp/common/Trade.h>
 #include <mdp/coinbase/Parser.h>
+#include <mdp/coinbase/WebSocketConn.h>
 #include <mdp/feedhandler/MarketDataSource.h>
-#include <mdp/feedhandler/WebSocketConn.h>
 
 namespace mdp::coinbase{
 class Feed{
 private:
-    feedhandler::WebSocketConn  conn;
+                 WebSocketConn  conn;
     const        InstrumentMap& instruments;
                  Parser         parser;
 
@@ -22,7 +22,7 @@ public:
 
     void connect();
     void next(std::vector<Trade>& trades);
-    void close();
+    void close() noexcept;
 
 };
 

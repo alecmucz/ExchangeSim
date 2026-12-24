@@ -24,7 +24,7 @@ namespace mdp::storage {
     )sql");
     }
 
-    void TradeWriter::publish(std::span<const Trade> trades)
+    void TradeWriter::submit(std::span<const Trade> trades)
     {
         if (trades.empty())
             return;

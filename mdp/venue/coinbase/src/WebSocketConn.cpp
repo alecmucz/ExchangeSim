@@ -1,8 +1,9 @@
-#include <mdp/feedhandler/WebSocketConn.h>
+#include <mdp/coinbase/WebSocketConn.h>
 
 #include <iostream>
+#include <cstdio>
 
-namespace mdp::feedhandler{
+namespace mdp::coinbase{
 
     WebSocketConn::WebSocketConn(std::string host, uint16_t port, std::string path) :
         host{std::move(host)}, port{std::move(port)}, path{std::move(path)},
@@ -48,11 +49,28 @@ namespace mdp::feedhandler{
         return beast::buffers_to_string(buffer.data());
     }
 
-    void WebSocketConn::close(){
-        try{
-            ws.close(beast::websocket::close_code::normal);
-        } catch (const beast::system_error& e){
-            if (e.code() != net::ssl::error::stream_truncated) throw;
+    void WebSocketConn::close() noexcept {
+        try {
+            if (ws.is_open()) {
+                beast::error_code ec;
+                ws.close(beast::websocket::close_code::normal, ec);
+                if (ec && ec != net::ssl::error::stream_truncated)
+                    std::fprintf(stderr, "WebSocket close error: %d\n", ec.value());
+            }
+        } catch (...) {
+            std::fprintf(stderr, "Unexpected WebSocket shutdown error\n");
+        }
+
+        try {
+            auto& socket = beast::get_lowest_layer(ws).socket();
+            if (socket.is_open()) {
+                beast::error_code ec;
+                socket.close(ec);
+                if (ec)
+                    std::fprintf(stderr, "Socket close error: %d\n", ec.value());
+            }
+        } catch (...) {
+            std::fprintf(stderr, "Unexpected socket shutdown error\n");
         }
     }
 }

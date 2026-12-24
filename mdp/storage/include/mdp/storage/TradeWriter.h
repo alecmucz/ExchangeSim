@@ -12,6 +12,6 @@ private:
 
 public:
     explicit TradeWriter(pqxx::connection conn);
-    void publish(std::span<const Trade> trades);
+    void submit(std::span<const Trade> trades);
 };
 }
