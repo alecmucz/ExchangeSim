@@ -9,6 +9,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
+# Testing (defines BUILD_TESTING, ON by default)
+include(CTest)
+
 # Dependencies
 find_package(boost_beast CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
@@ -22,3 +25,7 @@ add_subdirectory(storage)
 add_subdirectory(venue)
 add_subdirectory(tickerplant)
 add_subdirectory(apps)
+
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
