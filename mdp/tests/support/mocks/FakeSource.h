@@ -4,7 +4,8 @@
 #include <utility>
 #include <vector>
 #include <optional>
-#include <cstdint>
+#include <stdexcept>
+#include <cstddef>
 #include <mdp/feedhandler/MarketDataSource.h>
 
 namespace mdp::test {

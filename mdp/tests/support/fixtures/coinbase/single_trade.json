@@ -1,0 +1,1 @@
+{"channel":"market_trades","timestamp":"2026-12-28T16:01:53.108704264Z","sequence_num":98,"events":[{"type":"update","trades":[{"product_id":"ETH-USD","trade_id":"866400833","price":"1538.9","size":"1.274","time":"2026-12-28T16:01:53.016701Z","side":"BUY"}]}]}

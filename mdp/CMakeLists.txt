@@ -13,6 +13,9 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 option(BUILD_TESTING "Build the MDP unit tests" ON)
 enable_testing()
 
+# Benchmarking
+option(BUILD_BENCHMARKS "Build the MDP benchmarks" OFF)
+
 # Dependencies
 find_package(boost_beast CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
@@ -29,4 +32,8 @@ add_subdirectory(apps)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+endif()
+
+if(BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
