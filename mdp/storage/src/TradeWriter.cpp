@@ -3,6 +3,7 @@
 #include <utility>
 #include <string_view>
 #include <cstdint>
+#include <stdexcept>
 
 namespace mdp::storage {
 
@@ -24,14 +25,17 @@ namespace mdp::storage {
     )sql");
     }
 
-    void TradeWriter::submit(std::span<const Trade> trades)
-    {
-        if (trades.empty())
-            return;
+    void TradeWriter::submit(std::span<const Trade> trades){
+        if (trades.empty()) return;
 
         pqxx::work tx{connection};
 
-        for (const auto& trade : trades) {
+        for (const auto& trade : trades){
+            if (trade.price <= 0 || trade.size == 0 ||
+                !std::in_range<std::int64_t>(trade.size) ||
+                !std::in_range<std::int64_t>(trade.trade_id))
+                throw std::out_of_range{"Trade outside storage numeric domain"};
+
             const std::string_view side =
                 trade.side == Trade::Side::BUY  ? "buy" :
                 trade.side == Trade::Side::SELL ? "sell" :
@@ -50,7 +54,7 @@ namespace mdp::storage {
                 }
             );
         }
+
         tx.commit();
     }
-
 }
