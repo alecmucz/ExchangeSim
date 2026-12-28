@@ -7,11 +7,11 @@
 
 /*
  * MarketFeed orchestrates a single market data pipeline/session
- * between a Source to a downstream Sink.
+ * between a Source and a downstream Sink.
  *
  * Holds non-owning references to both the source and sink (ie, aggregation);
  * callers must ensure both outlive this instance.
- * ToDo: Consider a Variadic Fowarding Constructor for in-place ownership (ie, composition)
+ * ToDo: Consider a Variadic Forwarding Constructor for in-place ownership (ie, composition)
  *
  * Reuses an internal trade buffer across polling iterations
  * to avoid per-batch heap allocations on the hot path.

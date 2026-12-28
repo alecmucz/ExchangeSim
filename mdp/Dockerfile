@@ -3,7 +3,6 @@ FROM ubuntu:26.04 AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build git curl zip unzip tar pkg-config \
-        bison flex ca-certificates \
         bison flex python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

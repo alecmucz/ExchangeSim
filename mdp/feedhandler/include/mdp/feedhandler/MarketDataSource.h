@@ -8,7 +8,7 @@
  * Source is an upstream producer of normalized market data within
  * the MarketFeed Data pipeline.
  *
- * connect() established an ingestion session. The source is
+ * connect() establishes an ingestion session. The source is
  * responsible for cleanup upon initialization failure.
  *
  * next() appends normalized trades to the caller-owned buffer.

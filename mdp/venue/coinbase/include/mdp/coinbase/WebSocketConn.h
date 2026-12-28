@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <cstdint>
 #include <boost/beast/core.hpp>
 #include <boost/beast/websocket.hpp>

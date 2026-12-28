@@ -9,8 +9,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
-# Testing (defines BUILD_TESTING, ON by default)
-include(CTest)
+# Testing
+option(BUILD_TESTING "Build the MDP unit tests" ON)
+enable_testing()
 
 # Dependencies
 find_package(boost_beast CONFIG REQUIRED)

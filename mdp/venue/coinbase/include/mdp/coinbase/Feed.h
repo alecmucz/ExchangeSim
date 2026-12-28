@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mdp/common/Instrument.h>
 #include <mdp/common/Trade.h>
