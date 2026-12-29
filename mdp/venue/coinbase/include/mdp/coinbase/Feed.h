@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,11 +12,23 @@
 #include <mdp/feedhandler/MarketDataSource.h>
 
 namespace mdp::coinbase{
+
+struct SequenceTracker{
+    std::optional<Envelope> last_received;
+    std::uint64_t highest_sequence{};
+    std::uint64_t gaps{};
+    std::uint64_t skipped{};
+    std::uint64_t out_of_order{};
+
+    void observe(const Envelope& envelope);
+};
+
 class Feed{
 private:
-                 WebSocketConn  conn;
-    const        InstrumentMap& instruments;
-                 Parser         parser;
+    WebSocketConn   conn;
+    const InstrumentMap& instruments;
+    Parser parser;
+    SequenceTracker tracker;
 
 public:
     Feed(std::string host, std::uint16_t port, std::string path, const InstrumentMap& instruments):
@@ -24,6 +37,8 @@ public:
     void connect();
     void next(std::vector<Trade>& trades);
     void close() noexcept;
+
+    const SequenceTracker& sequence() const { return tracker; }
 
 };
 

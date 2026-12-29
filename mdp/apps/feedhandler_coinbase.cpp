@@ -17,7 +17,7 @@
 #include <mdp/storage/TradeWriter.h>
 
 namespace {
-    constexpr bool DEBUG_TRADES = true; // ToDo: Handle as Arg
+    constexpr bool DEBUG_TRADES = false; // ToDo: Handle as Arg
 
     std::atomic<bool> stop_requested{false};
     static_assert(std::atomic<bool>::is_always_lock_free);
