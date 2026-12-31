@@ -7,7 +7,6 @@
 #include <string_view>
 #include <vector>
 #include <mdp/common/Instrument.h>
-#include <mdp/common/Metrics.h>
 
 namespace mdp::coinbase{
     inline constexpr std::string_view VENUE = "coinbase";
@@ -26,11 +25,9 @@ namespace mdp::coinbase{
     private:
         simdjson::ondemand::parser parser;
         const InstrumentMap& instrument_map;
-        Metrics* metrics;
 
     public:
-        explicit Parser(const InstrumentMap& inst_map, Metrics* metrics = nullptr)
-            : instrument_map(inst_map), metrics(metrics) {};
+        explicit Parser(const InstrumentMap& inst_map) : instrument_map(inst_map) {};
         Envelope decode(std::string_view input, std::vector<Trade>& buffer,
                         std::chrono::sys_time<std::chrono::nanoseconds> ts_recv);
     };

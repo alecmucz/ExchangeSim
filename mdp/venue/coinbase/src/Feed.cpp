@@ -46,48 +46,8 @@ void Feed::connect() {
 
 void Feed::next(std::vector<Trade>& trades){
     std::string frame = conn.read();
-
-    std::chrono::steady_clock::time_point t0;
-    if (metrics){
-        t0 = std::chrono::steady_clock::now();
-        ++metrics->messages;
-    }
-
     auto ts_recv = std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
-    const auto buffered = trades.size();
-    const auto envelope = parser.decode(frame, trades, ts_recv);
-
-    if (metrics)
-        record(envelope, trades.size() - buffered, ts_recv, t0, std::chrono::steady_clock::now());
-
-    tracker.observe(envelope);
-}
-
-void Feed::record(const Envelope& envelope, std::size_t trades,
-                  std::chrono::sys_time<std::chrono::nanoseconds> ts_recv,
-                  std::chrono::steady_clock::time_point t0,
-                  std::chrono::steady_clock::time_point t1){
-    switch (envelope.channel){
-        case Channel::MarketTrades:  ++metrics->market_trades;  break;
-        case Channel::Heartbeats:    ++metrics->heartbeats;     break;
-        case Channel::Subscriptions: ++metrics->subscriptions;  break;
-        case Channel::Nil:           ++metrics->other_messages; break;
-    }
-
-    if (envelope.channel != Channel::MarketTrades) return;
-
-    if (envelope.event == Event::SNAPSHOT) ++metrics->snapshots;
-    if (envelope.event == Event::UPDATE)   ++metrics->updates;
-
-    metrics->normalized_trades += trades;
-    metrics->samples.push_back({
-        .ts_recv = ts_recv,
-        .t0 = t0,
-        .trades = trades,
-        .parse = t1 - t0,
-        .persist = {},
-        .total = {}
-    });
+    tracker.observe(parser.decode(frame, trades, ts_recv));
 }
 
 void Feed::close() noexcept{
