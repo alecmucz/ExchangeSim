@@ -1,0 +1,8 @@
+samples                              7807
+stack contains the benchmark function 85.49%
+stack contains Parser::decode         94.44%
+stack unwound all the way to _start   12.54%
+unresolved leaf symbol                3.34%
+any unresolved frame                  15.52%
+kernel leaf                           0.03%
+unresolved leaf samples by module     libstdc++.so.6.0.35=250, libc.so.6=9, [unknown]=2

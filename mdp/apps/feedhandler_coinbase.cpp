@@ -9,12 +9,17 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
+#include <unistd.h>
 #include <pqxx/pqxx>
 
 #include <mdp/common/Instrument.h>
+#include <mdp/common/Metrics.h>
 #include <mdp/coinbase/Feed.h>
 #include <mdp/feedhandler/MarketFeed.h>
 #include <mdp/storage/TradeWriter.h>
+
+#include "MetricsReport.h"
 
 namespace {
     constexpr bool DEBUG_TRADES = false; // ToDo: Handle as Arg
@@ -52,6 +57,39 @@ namespace {
             writer.submit(trades);
         }
     };
+
+    // Async-signal-safe only: the last checkpoint is already on disk, and the
+    // missing end record marks the run as incomplete.
+    void on_stall(int) {
+        constexpr char message[] = "feedhandler error: no progress within the stall timeout\n";
+        [[maybe_unused]] const auto written = write(STDERR_FILENO, message, sizeof(message) - 1);
+        _exit(3);
+    }
+
+    // Checkpoints between messages and restarts the stall timer, which covers
+    // the read, the decode and the submission that follows.
+    struct MeasuredSource {
+        mdp::coinbase::Feed& feed;
+        mdp::MetricsReport& report;
+
+        static void restart_timer() { alarm(static_cast<unsigned>(mdp::STALL_TIMEOUT.count())); }
+
+        void connect() {
+            restart_timer();
+            feed.connect();
+        }
+
+        void next(std::vector<mdp::Trade>& trades) {
+            restart_timer();
+            report.checkpoint_if_due();
+            feed.next(trades);
+        }
+
+        // The timer stays armed, since closing can also block
+        void close() noexcept { feed.close(); }
+    };
+
+    static_assert(mdp::feedhandler::MarketDataSource<MeasuredSource>);
 }
 
 int main() {
@@ -97,16 +135,44 @@ int main() {
             tx.commit();
         }
 
-        mdp::coinbase::Feed source{"advanced-trade-ws.coinbase.com", 443, "/", instruments};
-        mdp::storage::TradeWriter sink{std::move(db)};
+        const char* report_prefix = std::getenv("MDP_METRICS_REPORT");
+        mdp::Metrics metrics;
+        mdp::Metrics* enabled = report_prefix ? &metrics : nullptr;
 
-        if constexpr (DEBUG_TRADES) {
-            DebugSink debugSink{sink, instruments};
-            mdp::feedhandler::MarketFeed marketFeed{source, debugSink};
-            marketFeed.run(stop_requested);
+        mdp::coinbase::Feed source{"advanced-trade-ws.coinbase.com", 443, "/", instruments, enabled};
+        mdp::storage::TradeWriter sink{std::move(db), enabled};
+
+        const auto run = [&](auto& feed) {
+            if constexpr (DEBUG_TRADES) {
+                DebugSink debugSink{sink, instruments};
+                mdp::feedhandler::MarketFeed marketFeed{feed, debugSink};
+                marketFeed.run(stop_requested);
+            } else {
+                mdp::feedhandler::MarketFeed marketFeed{feed, sink};
+                marketFeed.run(stop_requested);
+            }
+        };
+
+        if (report_prefix == nullptr) {
+            run(source);
         } else {
-            mdp::feedhandler::MarketFeed marketFeed{source, sink};
-            marketFeed.run(stop_requested);
+            mdp::MetricsReport report{report_prefix, metrics, instruments, source.sequence()};
+            MeasuredSource measured{source, report};
+            std::signal(SIGALRM, on_stall);
+
+            try {
+                run(measured);
+            } catch (const std::exception& e) {
+                try {
+                    report.finish("failed", e.what());
+                } catch (const std::exception& report_error) {
+                    std::cerr << "metrics error: " << report_error.what() << '\n';
+                }
+                alarm(0);
+                throw;
+            }
+            report.finish("stopped");
+            alarm(0);
         }
 
         std::cout << "FeedHandler Shutdown\n";

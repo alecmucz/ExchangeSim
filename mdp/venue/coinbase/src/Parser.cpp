@@ -72,6 +72,8 @@ Envelope Parser::decode(std::string_view input, std::vector<Trade>& buffer, std:
            :                      Event::NONE;
 
         for (auto t : event["trades"]){
+            if (metrics) ++metrics->raw_trades;
+
             auto it = instrument_map.find(std::string(t["product_id"].get_string().value()));
             if (it == instrument_map.end()) continue;
             const Instrument& inst = it->second;

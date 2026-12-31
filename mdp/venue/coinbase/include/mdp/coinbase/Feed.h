@@ -1,11 +1,14 @@
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 #include <mdp/common/Instrument.h>
+#include <mdp/common/Metrics.h>
 #include <mdp/common/Trade.h>
 #include <mdp/coinbase/Parser.h>
 #include <mdp/coinbase/WebSocketConn.h>
@@ -29,10 +32,18 @@ private:
     const InstrumentMap& instruments;
     Parser parser;
     SequenceTracker tracker;
+    Metrics* metrics;
+
+    void record(const Envelope& envelope, std::size_t trades,
+                std::chrono::sys_time<std::chrono::nanoseconds> ts_recv,
+                std::chrono::steady_clock::time_point t0,
+                std::chrono::steady_clock::time_point t1);
 
 public:
-    Feed(std::string host, std::uint16_t port, std::string path, const InstrumentMap& instruments):
-        conn{std::move(host), port, std::move(path)}, instruments{instruments}, parser{instruments}{}
+    Feed(std::string host, std::uint16_t port, std::string path, const InstrumentMap& instruments,
+         Metrics* metrics = nullptr):
+        conn{std::move(host), port, std::move(path)}, instruments{instruments},
+        parser{instruments, metrics}, metrics{metrics}{}
 
     void connect();
     void next(std::vector<Trade>& trades);

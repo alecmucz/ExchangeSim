@@ -1,0 +1,28 @@
+feedhandler=17506 backend=17586 walwriter=1930
+   1800    1775 postgres        postgres
+   1922    1800 postgres        postgres: io worker 0
+   1923    1800 postgres        postgres: io worker 1
+   1924    1800 postgres        postgres: io worker 2
+   1925    1800 postgres        postgres: checkpointer 
+   1926    1800 postgres        postgres: background writer 
+   1930    1800 postgres        postgres: walwriter 
+   1931    1800 postgres        postgres: autovacuum launcher 
+   1932    1800 postgres        postgres: TimescaleDB Background Worker Launcher 
+   1933    1800 postgres        postgres: logical replication launcher 
+   1937    1800 postgres        postgres: TimescaleDB Background Worker Scheduler for database 16386 
+  17506   17479 feedhandler_coi feedhandler_coinbase
+  17586    1800 postgres        postgres: admin exchangesim_marketdata 172.18.0.3(34548) idle
+after: feedhandler=17506
+   1800    1775 postgres        postgres
+   1922    1800 postgres        postgres: io worker 0
+   1923    1800 postgres        postgres: io worker 1
+   1924    1800 postgres        postgres: io worker 2
+   1925    1800 postgres        postgres: checkpointer 
+   1926    1800 postgres        postgres: background writer 
+   1930    1800 postgres        postgres: walwriter 
+   1931    1800 postgres        postgres: autovacuum launcher 
+   1932    1800 postgres        postgres: TimescaleDB Background Worker Launcher 
+   1933    1800 postgres        postgres: logical replication launcher 
+   1937    1800 postgres        postgres: TimescaleDB Background Worker Scheduler for database 16386 
+  17506   17479 feedhandler_coi feedhandler_coinbase
+  17586    1800 postgres        postgres: admin exchangesim_marketdata 172.18.0.3(34548) idle

@@ -400,6 +400,25 @@ TEST_F(ParserTest, Decode_UnknownInstrument){
     EXPECT_EQ(trades[1].instrument_id, 12);
 }
 
+TEST_F(ParserTest, Metrics_RawTrades){
+    Metrics metrics;
+    Parser counting_parser{instruments, &metrics};
+
+    const auto frame = make_frame({
+        make_trade("BTC-USD",  "1", "1", "1"),
+        make_trade("DOGE-USD", "2", "1", "1"),
+        make_trade("BTC-USD",  "3", "0", "1"),
+        make_trade("ETH-USD",  "4", "1", "1")
+    });
+
+    counting_parser.decode(frame, trades, ts_recv);
+
+    EXPECT_EQ(metrics.raw_trades, 4);
+    ASSERT_EQ(trades.size(), 2);
+    EXPECT_EQ(trades[0].trade_id, 1);
+    EXPECT_EQ(trades[1].trade_id, 4);
+}
+
 TEST_F(ParserTest, Decode_NonTradeChannels){
     expect_envelope(
         parser.decode(load_fixture("heartbeat.json"), trades, ts_recv),

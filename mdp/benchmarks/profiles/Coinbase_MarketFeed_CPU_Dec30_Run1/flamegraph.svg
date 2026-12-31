@@ -1,0 +1,2379 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" width="1800" height="334" onload="init(evt)" viewBox="0 0 1800 334" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<!-- Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples. -->
+<!-- NOTES:  -->
+<defs>
+	<linearGradient id="background" y1="0" y2="1" x1="0" x2="0" >
+		<stop stop-color="#eeeeee" offset="5%" />
+		<stop stop-color="#eeeeb0" offset="95%" />
+	</linearGradient>
+</defs>
+<style type="text/css">
+	text { font-family:Verdana; font-size:12px; fill:rgb(0,0,0); }
+	#search, #ignorecase { opacity:0.1; cursor:pointer; }
+	#search:hover, #search.show, #ignorecase:hover, #ignorecase.show { opacity:1; }
+	#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+	#title { text-anchor:middle; font-size:17px}
+	#unzoom { cursor:pointer; }
+	#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+	.hide { display:none; }
+	.parent { opacity:0.5; }
+</style>
+<script type="text/ecmascript">
+<![CDATA[
+	"use strict";
+	var details, searchbtn, unzoombtn, matchedtxt, svg, searching, currentSearchTerm, ignorecase, ignorecaseBtn;
+	function init(evt) {
+		details = document.getElementById("details").firstChild;
+		searchbtn = document.getElementById("search");
+		ignorecaseBtn = document.getElementById("ignorecase");
+		unzoombtn = document.getElementById("unzoom");
+		matchedtxt = document.getElementById("matched");
+		svg = document.getElementsByTagName("svg")[0];
+		searching = 0;
+		currentSearchTerm = null;
+
+		// use GET parameters to restore a flamegraphs state.
+		var params = get_params();
+		if (params.x && params.y)
+			zoom(find_group(document.querySelector('[x="' + params.x + '"][y="' + params.y + '"]')));
+                if (params.s) search(params.s);
+	}
+
+	// event listeners
+	window.addEventListener("click", function(e) {
+		var target = find_group(e.target);
+		if (target) {
+			if (target.nodeName == "a") {
+				if (e.ctrlKey === false) return;
+				e.preventDefault();
+			}
+			if (target.classList.contains("parent")) unzoom(true);
+			zoom(target);
+			if (!document.querySelector('.parent')) {
+				// we have basically done a clearzoom so clear the url
+				var params = get_params();
+				if (params.x) delete params.x;
+				if (params.y) delete params.y;
+				history.replaceState(null, null, parse_params(params));
+				unzoombtn.classList.add("hide");
+				return;
+			}
+
+			// set parameters for zoom state
+			var el = target.querySelector("rect");
+			if (el && el.attributes && el.attributes.y && el.attributes._orig_x) {
+				var params = get_params()
+				params.x = el.attributes._orig_x.value;
+				params.y = el.attributes.y.value;
+				history.replaceState(null, null, parse_params(params));
+			}
+		}
+		else if (e.target.id == "unzoom") clearzoom();
+		else if (e.target.id == "search") search_prompt();
+		else if (e.target.id == "ignorecase") toggle_ignorecase();
+	}, false)
+
+	// mouse-over for info
+	// show
+	window.addEventListener("mouseover", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = "Function: " + g_to_text(target);
+	}, false)
+
+	// clear
+	window.addEventListener("mouseout", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = ' ';
+	}, false)
+
+	// ctrl-F for search
+	// ctrl-I to toggle case-sensitive search
+	window.addEventListener("keydown",function (e) {
+		if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+			e.preventDefault();
+			search_prompt();
+		}
+		else if (e.ctrlKey && e.keyCode === 73) {
+			e.preventDefault();
+			toggle_ignorecase();
+		}
+	}, false)
+
+	// functions
+	function get_params() {
+		var params = {};
+		var paramsarr = window.location.search.substr(1).split('&');
+		for (var i = 0; i < paramsarr.length; ++i) {
+			var tmp = paramsarr[i].split("=");
+			if (!tmp[0] || !tmp[1]) continue;
+			params[tmp[0]]  = decodeURIComponent(tmp[1]);
+		}
+		return params;
+	}
+	function parse_params(params) {
+		var uri = "?";
+		for (var key in params) {
+			uri += key + '=' + encodeURIComponent(params[key]) + '&';
+		}
+		if (uri.slice(-1) == "&")
+			uri = uri.substring(0, uri.length - 1);
+		if (uri == '?')
+			uri = window.location.href.split('?')[0];
+		return uri;
+	}
+	function find_child(node, selector) {
+		var children = node.querySelectorAll(selector);
+		if (children.length) return children[0];
+	}
+	function find_group(node) {
+		var parent = node.parentElement;
+		if (!parent) return;
+		if (parent.id == "frames") return node;
+		return find_group(parent);
+	}
+	function orig_save(e, attr, val) {
+		if (e.attributes["_orig_" + attr] != undefined) return;
+		if (e.attributes[attr] == undefined) return;
+		if (val == undefined) val = e.attributes[attr].value;
+		e.setAttribute("_orig_" + attr, val);
+	}
+	function orig_load(e, attr) {
+		if (e.attributes["_orig_"+attr] == undefined) return;
+		e.attributes[attr].value = e.attributes["_orig_" + attr].value;
+		e.removeAttribute("_orig_"+attr);
+	}
+	function g_to_text(e) {
+		var text = find_child(e, "title").firstChild.nodeValue;
+		return (text)
+	}
+	function g_to_func(e) {
+		var func = g_to_text(e);
+		// if there's any manipulation we want to do to the function
+		// name before it's searched, do it here before returning.
+		return (func);
+	}
+	function update_text(e) {
+		var r = find_child(e, "rect");
+		var t = find_child(e, "text");
+		var w = parseFloat(r.attributes.width.value) -3;
+		var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+		t.attributes.x.value = parseFloat(r.attributes.x.value) + 3;
+
+		// Smaller than this size won't fit anything
+		if (w < 2 * 12 * 0.61) {
+			t.textContent = "";
+			return;
+		}
+
+		t.textContent = txt;
+		var sl = t.getSubStringLength(0, txt.length);
+		// check if only whitespace or if we can fit the entire string into width w
+		if (/^ *$/.test(txt) || sl < w)
+			return;
+
+		// this isn't perfect, but gives a good starting point
+		// and avoids calling getSubStringLength too often
+		var start = Math.floor((w/sl) * txt.length);
+		for (var x = start; x > 0; x = x-2) {
+			if (t.getSubStringLength(0, x + 2) <= w) {
+				t.textContent = txt.substring(0, x) + "..";
+				return;
+			}
+		}
+		t.textContent = "";
+	}
+
+	// zoom
+	function zoom_reset(e) {
+		if (e.attributes != undefined) {
+			orig_load(e, "x");
+			orig_load(e, "width");
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_reset(c[i]);
+		}
+	}
+	function zoom_child(e, x, ratio) {
+		if (e.attributes != undefined) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = (parseFloat(e.attributes.x.value) - x - 10) * ratio + 10;
+				if (e.tagName == "text")
+					e.attributes.x.value = find_child(e.parentNode, "rect[x]").attributes.x.value + 3;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseFloat(e.attributes.width.value) * ratio;
+			}
+		}
+
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_child(c[i], x - 10, ratio);
+		}
+	}
+	function zoom_parent(e) {
+		if (e.attributes) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = 10;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseInt(svg.width.baseVal.value) - (10 * 2);
+			}
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_parent(c[i]);
+		}
+	}
+	function zoom(node) {
+		var attr = find_child(node, "rect").attributes;
+		var width = parseFloat(attr.width.value);
+		var xmin = parseFloat(attr.x.value);
+		var xmax = parseFloat(xmin + width);
+		var ymin = parseFloat(attr.y.value);
+		var ratio = (svg.width.baseVal.value - 2 * 10) / width;
+
+		// XXX: Workaround for JavaScript float issues (fix me)
+		var fudge = 0.0001;
+
+		unzoombtn.classList.remove("hide");
+
+		var el = document.getElementById("frames").children;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var a = find_child(e, "rect").attributes;
+			var ex = parseFloat(a.x.value);
+			var ew = parseFloat(a.width.value);
+			var upstack;
+			// Is it an ancestor
+			if (0 == 0) {
+				upstack = parseFloat(a.y.value) > ymin;
+			} else {
+				upstack = parseFloat(a.y.value) < ymin;
+			}
+			if (upstack) {
+				// Direct ancestor
+				if (ex <= xmin && (ex+ew+fudge) >= xmax) {
+					e.classList.add("parent");
+					zoom_parent(e);
+					update_text(e);
+				}
+				// not in current path
+				else
+					e.classList.add("hide");
+			}
+			// Children maybe
+			else {
+				// no common path
+				if (ex < xmin || ex + fudge >= xmax) {
+					e.classList.add("hide");
+				}
+				else {
+					zoom_child(e, xmin, ratio);
+					update_text(e);
+				}
+			}
+		}
+		search();
+	}
+	function unzoom(dont_update_text) {
+		unzoombtn.classList.add("hide");
+		var el = document.getElementById("frames").children;
+		for(var i = 0; i < el.length; i++) {
+			el[i].classList.remove("parent");
+			el[i].classList.remove("hide");
+			zoom_reset(el[i]);
+			if(!dont_update_text) update_text(el[i]);
+		}
+		search();
+	}
+	function clearzoom() {
+		unzoom();
+
+		// remove zoom state
+		var params = get_params();
+		if (params.x) delete params.x;
+		if (params.y) delete params.y;
+		history.replaceState(null, null, parse_params(params));
+	}
+
+	// search
+	function toggle_ignorecase() {
+		ignorecase = !ignorecase;
+		if (ignorecase) {
+			ignorecaseBtn.classList.add("show");
+		} else {
+			ignorecaseBtn.classList.remove("show");
+		}
+		reset_search();
+		search();
+	}
+	function reset_search() {
+		var el = document.querySelectorAll("#frames rect");
+		for (var i = 0; i < el.length; i++) {
+			orig_load(el[i], "fill")
+		}
+		var params = get_params();
+		delete params.s;
+		history.replaceState(null, null, parse_params(params));
+	}
+	function search_prompt() {
+		if (!searching) {
+			var term = prompt("Enter a search term (regexp " +
+			    "allowed, eg: ^ext4_)"
+			    + (ignorecase ? ", ignoring case" : "")
+			    + "\nPress Ctrl-i to toggle case sensitivity", "");
+			if (term != null) search(term);
+		} else {
+			reset_search();
+			searching = 0;
+			currentSearchTerm = null;
+			searchbtn.classList.remove("show");
+			searchbtn.firstChild.nodeValue = "Search"
+			matchedtxt.classList.add("hide");
+			matchedtxt.firstChild.nodeValue = ""
+		}
+	}
+	function search(term) {
+		if (term) currentSearchTerm = term;
+		if (currentSearchTerm === null) return;
+
+		var re = new RegExp(currentSearchTerm, ignorecase ? 'i' : '');
+		var el = document.getElementById("frames").children;
+		var matches = new Object();
+		var maxwidth = 0;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var func = g_to_func(e);
+			var rect = find_child(e, "rect");
+			if (func == null || rect == null)
+				continue;
+
+			// Save max width. Only works as we have a root frame
+			var w = parseFloat(rect.attributes.width.value);
+			if (w > maxwidth)
+				maxwidth = w;
+
+			if (func.match(re)) {
+				// highlight
+				var x = parseFloat(rect.attributes.x.value);
+				orig_save(rect, "fill");
+				rect.attributes.fill.value = "rgb(230,0,230)";
+
+				// remember matches
+				if (matches[x] == undefined) {
+					matches[x] = w;
+				} else {
+					if (w > matches[x]) {
+						// overwrite with parent
+						matches[x] = w;
+					}
+				}
+				searching = 1;
+			}
+		}
+		if (!searching)
+			return;
+		var params = get_params();
+		params.s = currentSearchTerm;
+		history.replaceState(null, null, parse_params(params));
+
+		searchbtn.classList.add("show");
+		searchbtn.firstChild.nodeValue = "Reset Search";
+
+		// calculate percent matched, excluding vertical overlap
+		var count = 0;
+		var lastx = -1;
+		var lastw = 0;
+		var keys = Array();
+		for (k in matches) {
+			if (matches.hasOwnProperty(k))
+				keys.push(k);
+		}
+		// sort the matched frames by their x location
+		// ascending, then width descending
+		keys.sort(function(a, b){
+			return a - b;
+		});
+		// Step through frames saving only the biggest bottom-up frames
+		// thanks to the sort order. This relies on the tree property
+		// where children are always smaller than their parents.
+		var fudge = 0.0001;	// JavaScript floating point
+		for (var k in keys) {
+			var x = parseFloat(keys[k]);
+			var w = matches[keys[k]];
+			if (x >= lastx + lastw - fudge) {
+				count += w;
+				lastx = x;
+				lastw = w;
+			}
+		}
+		// display matched percent
+		matchedtxt.classList.remove("hide");
+		var pct = 100 * count / maxwidth;
+		if (pct != 100) pct = pct.toFixed(1)
+		matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+	}
+]]>
+</script>
+<rect x="0.0" y="0" width="1800.0" height="334.0" fill="url(#background)"  />
+<text id="title" x="900.00" y="24" >MarketFeedReplay_MarketTrades: on-CPU samples</text>
+<text id="subtitle" x="900.00" y="48" >cpu-clock, 997 Hz, DWARF stacks, inlined frames expanded, 7,807 samples</text>
+<text id="details" x="10.00" y="317" > </text>
+<text id="unzoom" x="10.00" y="24" class="hide">Reset Zoom</text>
+<text id="search" x="1690.00" y="24" >Search</text>
+<text id="ignorecase" x="1774.00" y="24" >ic</text>
+<text id="matched" x="1690.00" y="317" > </text>
+<g id="frames">
+<g >
+<title>std::basic_streambuf::setg (2 samples, 0.03%)</title><rect x="407.2" y="157" width="0.4" height="15.0" fill="rgb(239,146,38)" rx="2" ry="2" />
+<text  x="410.18" y="167.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init@plt (3 samples, 0.04%)</title><rect x="399.4" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="402.42" y="151.5" ></text>
+</g>
+<g >
+<title>freelocale@plt (3 samples, 0.04%)</title><rect x="541.2" y="157" width="0.7" height="15.0" fill="rgb(231,177,29)" rx="2" ry="2" />
+<text  x="544.24" y="167.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_dispose_callbacks (5 samples, 0.06%)</title><rect x="28.9" y="237" width="1.2" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="31.92" y="247.5" ></text>
+</g>
+<g >
+<title>_mm_shuffle_epi8 (43 samples, 0.55%)</title><rect x="502.3" y="109" width="9.8" height="15.0" fill="rgb(235,136,33)" rx="2" ry="2" />
+<text  x="505.25" y="119.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (21 samples, 0.27%)</title><rect x="401.7" y="141" width="4.8" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="404.70" y="151.5" ></text>
+</g>
+<g >
+<title>udiv_qrnnd_x86 (30 samples, 0.38%)</title><rect x="261.7" y="173" width="6.9" height="15.0" fill="rgb(246,139,46)" rx="2" ry="2" />
+<text  x="264.71" y="183.5" ></text>
+</g>
+<g >
+<title>memcpy (45 samples, 0.58%)</title><rect x="1648.4" y="189" width="10.3" height="15.0" fill="rgb(248,144,48)" rx="2" ry="2" />
+<text  x="1651.41" y="199.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::key_matches (13 samples, 0.17%)</title><rect x="1730.0" y="109" width="3.0" height="15.0" fill="rgb(238,156,36)" rx="2" ry="2" />
+<text  x="1733.04" y="119.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale (94 samples, 1.20%)</title><rect x="358.6" y="141" width="21.4" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="361.61" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::get (182 samples, 2.33%)</title><rect x="1084.3" y="109" width="41.5" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1087.34" y="119.5" >std..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::field_value (12 samples, 0.15%)</title><rect x="1721.4" y="109" width="2.7" height="15.0" fill="rgb(245,156,44)" rx="2" ry="2" />
+<text  x="1724.37" y="119.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_try_read_digit (393 samples, 5.03%)</title><rect x="1078.2" y="125" width="89.6" height="15.0" fill="rgb(233,146,30)" rx="2" ry="2" />
+<text  x="1081.18" y="135.5" >std::chron..</text>
+</g>
+<g >
+<title>str_to_mpn.isra.0 (118 samples, 1.51%)</title><rect x="233.9" y="173" width="26.9" height="15.0" fill="rgb(238,140,36)" rx="2" ry="2" />
+<text  x="236.90" y="183.5" >s..</text>
+</g>
+<g >
+<title>std::istream::get (8 samples, 0.10%)</title><rect x="19.3" y="173" width="1.9" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="22.35" y="183.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init@plt (7 samples, 0.09%)</title><rect x="400.1" y="157" width="1.6" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="403.11" y="167.5" ></text>
+</g>
+<g >
+<title>__GI_____strtold_l_internal (721 samples, 9.24%)</title><rect x="104.2" y="189" width="164.4" height="15.0" fill="rgb(229,119,27)" rx="2" ry="2" />
+<text  x="107.16" y="199.5" >__GI_____strtold_l_i..</text>
+</g>
+<g >
+<title>std::min (3 samples, 0.04%)</title><rect x="1167.8" y="125" width="0.7" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="1170.79" y="135.5" ></text>
+</g>
+<g >
+<title>std::isspace (54 samples, 0.69%)</title><rect x="1408.1" y="173" width="12.3" height="15.0" fill="rgb(252,146,52)" rx="2" ry="2" />
+<text  x="1411.10" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (9 samples, 0.12%)</title><rect x="1674.6" y="125" width="2.1" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1677.63" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id@plt (8 samples, 0.10%)</title><rect x="667.3" y="93" width="1.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="670.33" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::get_object (10 samples, 0.13%)</title><rect x="1714.1" y="157" width="2.3" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1717.08" y="167.5" ></text>
+</g>
+<g >
+<title>std::ostream::sentry::sentry (48 samples, 0.61%)</title><rect x="1544.7" y="157" width="10.9" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1547.67" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (18 samples, 0.23%)</title><rect x="1161.6" y="93" width="4.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1164.63" y="103.5" ></text>
+</g>
+<g >
+<title>std::unordered_map::find (94 samples, 1.20%)</title><rect x="1752.6" y="205" width="21.4" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="1755.61" y="215.5" ></text>
+</g>
+<g >
+<title>std::chrono::year_month_day_last::day (2 samples, 0.03%)</title><rect x="1395.6" y="157" width="0.4" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="1398.56" y="167.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_Alloc_hider::_Alloc_hider (2 samples, 0.03%)</title><rect x="545.1" y="157" width="0.5" height="15.0" fill="rgb(243,146,41)" rx="2" ry="2" />
+<text  x="548.12" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::operator=@plt (3 samples, 0.04%)</title><rect x="641.1" y="93" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="644.11" y="103.5" ></text>
+</g>
+<g >
+<title>std::istream::get@plt (15 samples, 0.19%)</title><rect x="1266.3" y="125" width="3.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1269.28" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::document::operator[] (28 samples, 0.36%)</title><rect x="1591.0" y="205" width="6.3" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1593.96" y="215.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_unsigned (400 samples, 5.12%)</title><rect x="1077.3" y="141" width="91.2" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="1080.27" y="151.5" >std::chron..</text>
+</g>
+<g >
+<title>std::locale::~locale (14 samples, 0.18%)</title><rect x="416.5" y="157" width="3.2" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="419.52" y="167.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::overflow (4 samples, 0.05%)</title><rect x="101.0" y="237" width="0.9" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="103.97" y="247.5" ></text>
+</g>
+<g >
+<title>__GI_____strtold_l_internal (12 samples, 0.15%)</title><rect x="520.5" y="157" width="2.7" height="15.0" fill="rgb(229,119,27)" rx="2" ry="2" />
+<text  x="523.49" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale@plt (3 samples, 0.04%)</title><rect x="398.7" y="125" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="401.74" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id@plt (8 samples, 0.10%)</title><rect x="627.7" y="93" width="1.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="630.65" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::has_next_field (26 samples, 0.33%)</title><rect x="1724.1" y="109" width="5.9" height="15.0" fill="rgb(241,156,40)" rx="2" ry="2" />
+<text  x="1727.11" y="119.5" ></text>
+</g>
+<g >
+<title>std::char_traits::assign (9 samples, 0.12%)</title><rect x="688.8" y="125" width="2.0" height="15.0" fill="rgb(244,146,43)" rx="2" ry="2" />
+<text  x="691.76" y="135.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (40 samples, 0.51%)</title><rect x="1168.5" y="141" width="9.1" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1171.47" y="151.5" ></text>
+</g>
+<g >
+<title>std::use_facet (71 samples, 0.91%)</title><rect x="1573.6" y="173" width="16.2" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="1576.63" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::unescape (124 samples, 1.59%)</title><rect x="1677.4" y="125" width="28.2" height="15.0" fill="rgb(250,156,49)" rx="2" ry="2" />
+<text  x="1680.37" y="135.5" >s..</text>
+</g>
+<g >
+<title>std::locale::~locale (5 samples, 0.06%)</title><rect x="607.8" y="125" width="1.2" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="610.82" y="135.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::~basic_ios (23 samples, 0.29%)</title><rect x="708.1" y="157" width="5.3" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="711.14" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (96 samples, 1.23%)</title><rect x="900.1" y="141" width="21.9" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="903.11" y="151.5" ></text>
+</g>
+<g >
+<title>__memmove_avx_unaligned_erms (28 samples, 0.36%)</title><rect x="292.5" y="189" width="6.4" height="15.0" fill="rgb(231,151,28)" rx="2" ry="2" />
+<text  x="295.49" y="199.5" ></text>
+</g>
+<g >
+<title>__strlen_avx2 (26 samples, 0.33%)</title><rect x="204.9" y="173" width="6.0" height="15.0" fill="rgb(237,132,35)" rx="2" ry="2" />
+<text  x="207.94" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::field_key (18 samples, 0.23%)</title><rect x="1717.3" y="109" width="4.1" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1720.27" y="119.5" ></text>
+</g>
+<g >
+<title>__memmove_avx_unaligned_erms (5 samples, 0.06%)</title><rect x="1735.1" y="93" width="1.1" height="15.0" fill="rgb(231,151,28)" rx="2" ry="2" />
+<text  x="1738.05" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::object::start_root (5 samples, 0.06%)</title><rect x="1591.0" y="157" width="1.1" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1593.96" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::peek@plt (3 samples, 0.04%)</title><rect x="1177.6" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1180.59" y="151.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringstream::~basic_stringstream (38 samples, 0.49%)</title><rect x="706.5" y="173" width="8.7" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="709.54" y="183.5" ></text>
+</g>
+<g >
+<title>std::basic_ostream::basic_ostream (182 samples, 2.33%)</title><rect x="646.1" y="141" width="41.5" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="649.12" y="151.5" >std..</text>
+</g>
+<g >
+<title>std::char_traits::compare (85 samples, 1.09%)</title><rect x="1754.4" y="109" width="19.4" height="15.0" fill="rgb(248,146,47)" rx="2" ry="2" />
+<text  x="1757.43" y="119.5" ></text>
+</g>
+<g >
+<title>strtold@plt (3 samples, 0.04%)</title><rect x="543.1" y="157" width="0.6" height="15.0" fill="rgb(231,140,29)" rx="2" ry="2" />
+<text  x="546.07" y="167.5" ></text>
+</g>
+<g >
+<title>std::operator&amp; (8 samples, 0.10%)</title><rect x="1356.3" y="157" width="1.9" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="1359.34" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::operator bool (3 samples, 0.04%)</title><rect x="1444.1" y="173" width="0.7" height="15.0" fill="rgb(237,146,36)" rx="2" ry="2" />
+<text  x="1447.12" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::get_array (3 samples, 0.04%)</title><rect x="1670.8" y="173" width="0.6" height="15.0" fill="rgb(239,156,37)" rx="2" ry="2" />
+<text  x="1673.76" y="183.5" ></text>
+</g>
+<g >
+<title>std::istream::get (145 samples, 1.86%)</title><rect x="30.1" y="253" width="33.0" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="33.06" y="263.5" >st..</text>
+</g>
+<g >
+<title>std::char_traits::find (17 samples, 0.22%)</title><rect x="301.4" y="173" width="3.9" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="304.38" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::array_iterator::operator++ (34 samples, 0.44%)</title><rect x="1705.9" y="189" width="7.7" height="15.0" fill="rgb(234,156,32)" rx="2" ry="2" />
+<text  x="1708.87" y="199.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_unsigned (8 samples, 0.10%)</title><rect x="19.3" y="205" width="1.9" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="22.35" y="215.5" ></text>
+</g>
+<g >
+<title>operator delete[]@plt (2 samples, 0.03%)</title><rect x="1670.3" y="189" width="0.5" height="15.0" fill="rgb(231,195,29)" rx="2" ry="2" />
+<text  x="1673.30" y="199.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (163 samples, 2.09%)</title><rect x="1128.6" y="109" width="37.1" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1131.57" y="119.5" >std..</text>
+</g>
+<g >
+<title>std::locale::~locale@plt (5 samples, 0.06%)</title><rect x="609.0" y="125" width="1.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="611.96" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (4 samples, 0.05%)</title><rect x="1708.1" y="141" width="1.0" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1711.15" y="151.5" ></text>
+</g>
+<g >
+<title>std::_Hashtable::find (94 samples, 1.20%)</title><rect x="1752.6" y="189" width="21.4" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="1755.61" y="199.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringstream::basic_stringstream (623 samples, 7.98%)</title><rect x="545.6" y="173" width="142.0" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="548.57" y="183.5" >std::__cxx11::bas..</text>
+</g>
+<g >
+<title>cfree@GLIBC_2.2.5 (14 samples, 0.18%)</title><rect x="1666.7" y="189" width="3.1" height="15.0" fill="rgb(246,123,45)" rx="2" ry="2" />
+<text  x="1669.65" y="199.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (5 samples, 0.06%)</title><rect x="680.3" y="93" width="1.2" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="683.32" y="103.5" ></text>
+</g>
+<g >
+<title>std::basic_streambuf::basic_streambuf (18 samples, 0.23%)</title><rect x="554.9" y="141" width="4.1" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="557.92" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (3 samples, 0.04%)</title><rect x="1450.7" y="173" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1453.74" y="183.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale (69 samples, 0.88%)</title><rect x="653.4" y="109" width="15.7" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="656.42" y="119.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale@plt (6 samples, 0.08%)</title><rect x="685.3" y="93" width="1.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="688.34" y="103.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale@plt (3 samples, 0.04%)</title><rect x="592.1" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="595.09" y="151.5" ></text>
+</g>
+<g >
+<title>std::chrono::month::ok (20 samples, 0.26%)</title><rect x="1390.5" y="157" width="4.6" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="1393.54" y="167.5" ></text>
+</g>
+<g >
+<title>std::ranges::__access::_Size::operator() (2 samples, 0.03%)</title><rect x="1788.2" y="221" width="0.4" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="1791.18" y="231.5" ></text>
+</g>
+<g >
+<title>std::char_traits::copy (8 samples, 0.10%)</title><rect x="1734.8" y="109" width="1.8" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="1737.82" y="119.5" ></text>
+</g>
+<g >
+<title>std::ios_base::ios_base@plt (4 samples, 0.05%)</title><rect x="567.5" y="141" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="570.46" y="151.5" ></text>
+</g>
+<g >
+<title>std::atomic::load (2 samples, 0.03%)</title><rect x="1787.7" y="237" width="0.5" height="15.0" fill="rgb(243,146,41)" rx="2" ry="2" />
+<text  x="1790.72" y="247.5" ></text>
+</g>
+<g >
+<title>[unknown] (402 samples, 5.15%)</title><rect x="453.5" y="173" width="91.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="456.46" y="183.5" >[unknown]</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::raw_json_string::unsafe_is_equal (13 samples, 0.17%)</title><rect x="1730.0" y="93" width="3.0" height="15.0" fill="rgb(224,156,21)" rx="2" ry="2" />
+<text  x="1733.04" y="103.5" ></text>
+</g>
+<g >
+<title>std::istream::peek@plt (9 samples, 0.12%)</title><rect x="1165.7" y="109" width="2.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1168.73" y="119.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration::duration (3 samples, 0.04%)</title><rect x="1358.2" y="173" width="0.7" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="1361.17" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::parser::iterate (223 samples, 2.86%)</title><rect x="1597.3" y="205" width="50.9" height="15.0" fill="rgb(245,156,45)" rx="2" ry="2" />
+<text  x="1600.34" y="215.5" >simd..</text>
+</g>
+<g >
+<title>memcmp@plt (3 samples, 0.04%)</title><rect x="1773.1" y="93" width="0.7" height="15.0" fill="rgb(231,144,29)" rx="2" ry="2" />
+<text  x="1776.13" y="103.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::str (83 samples, 1.06%)</title><rect x="687.6" y="157" width="18.9" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="690.62" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::has_next_field (3 samples, 0.04%)</title><rect x="1595.1" y="125" width="0.6" height="15.0" fill="rgb(241,156,40)" rx="2" ry="2" />
+<text  x="1598.06" y="135.5" ></text>
+</g>
+<g >
+<title>__memmove_avx_unaligned_erms (44 samples, 0.56%)</title><rect x="1648.6" y="173" width="10.1" height="15.0" fill="rgb(231,151,28)" rx="2" ry="2" />
+<text  x="1651.64" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::internal::allocate_padded_buffer (31 samples, 0.40%)</title><rect x="1658.7" y="189" width="7.0" height="15.0" fill="rgb(241,156,40)" rx="2" ry="2" />
+<text  x="1661.67" y="199.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (25 samples, 0.32%)</title><rect x="1428.8" y="157" width="5.7" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1431.85" y="167.5" ></text>
+</g>
+<g >
+<title>[unknown] (7 samples, 0.09%)</title><rect x="636.5" y="77" width="1.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="639.55" y="87.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::skip_partial (14 samples, 0.18%)</title><rect x="1710.4" y="157" width="3.2" height="15.0" fill="rgb(224,156,21)" rx="2" ry="2" />
+<text  x="1713.43" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale@plt (2 samples, 0.03%)</title><rect x="380.0" y="141" width="0.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="383.04" y="151.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::basic_ios (30 samples, 0.38%)</title><rect x="347.9" y="173" width="6.8" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="350.90" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::depth (4 samples, 0.05%)</title><rect x="1709.3" y="157" width="0.9" height="15.0" fill="rgb(238,156,37)" rx="2" ry="2" />
+<text  x="1712.29" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (15 samples, 0.19%)</title><rect x="1726.6" y="93" width="3.4" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1729.62" y="103.5" ></text>
+</g>
+<g >
+<title>std::chrono::year::ok (2 samples, 0.03%)</title><rect x="1395.1" y="157" width="0.5" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="1398.10" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::haswell::dom_parser_implementation::parse_string (78 samples, 1.00%)</title><rect x="1687.4" y="93" width="17.8" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1690.40" y="103.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::basic_string (40 samples, 0.51%)</title><rect x="690.8" y="141" width="9.1" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="693.81" y="151.5" ></text>
+</g>
+<g >
+<title>is_made_of_eight_digits_fast (3 samples, 0.04%)</title><rect x="1672.1" y="109" width="0.7" height="15.0" fill="rgb(238,129,36)" rx="2" ry="2" />
+<text  x="1675.12" y="119.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_call_callbacks@plt (3 samples, 0.04%)</title><rect x="412.2" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="415.19" y="151.5" ></text>
+</g>
+<g >
+<title>round_and_return (101 samples, 1.29%)</title><rect x="210.9" y="173" width="23.0" height="15.0" fill="rgb(244,164,43)" rx="2" ry="2" />
+<text  x="213.87" y="183.5" >r..</text>
+</g>
+<g >
+<title>std::vector::push_back (51 samples, 0.65%)</title><rect x="1774.0" y="205" width="11.7" height="15.0" fill="rgb(242,146,40)" rx="2" ry="2" />
+<text  x="1777.04" y="215.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (52 samples, 0.67%)</title><rect x="1051.7" y="125" width="11.9" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1054.73" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (11 samples, 0.14%)</title><rect x="1711.1" y="109" width="2.5" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1714.11" y="119.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (2 samples, 0.03%)</title><rect x="28.5" y="237" width="0.4" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="31.47" y="247.5" ></text>
+</g>
+<g >
+<title>parse_integer_digits (5 samples, 0.06%)</title><rect x="1672.1" y="125" width="1.2" height="15.0" fill="rgb(233,149,31)" rx="2" ry="2" />
+<text  x="1675.12" y="135.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init@plt (4 samples, 0.05%)</title><rect x="610.3" y="157" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="613.33" y="167.5" ></text>
+</g>
+<g >
+<title>mdp::bench::MarketFeedReplay_MarketTrades (7,404 samples, 94.84%)</title><rect x="101.9" y="269" width="1688.1" height="15.0" fill="rgb(241,140,39)" rx="2" ry="2" />
+<text  x="104.88" y="279.5" >mdp::bench::MarketFeedReplay_MarketTrades</text>
+</g>
+<g >
+<title>simdjson::simdjson_result::get (8 samples, 0.10%)</title><rect x="1671.4" y="205" width="1.9" height="15.0" fill="rgb(237,156,35)" rx="2" ry="2" />
+<text  x="1674.44" y="215.5" ></text>
+</g>
+<g >
+<title>_mm_cmpistri (17 samples, 0.22%)</title><rect x="513.2" y="125" width="3.9" height="15.0" fill="rgb(236,136,34)" rx="2" ry="2" />
+<text  x="516.20" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (3 samples, 0.04%)</title><rect x="1592.6" y="93" width="0.6" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1595.55" y="103.5" ></text>
+</g>
+<g >
+<title>std::unique_ptr::get (2 samples, 0.03%)</title><rect x="1705.2" y="77" width="0.4" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1708.18" y="87.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::operator() (730 samples, 9.35%)</title><rect x="102.1" y="221" width="166.5" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="105.11" y="231.5" >std::chrono::__detai..</text>
+</g>
+<g >
+<title>std::istream::peek (347 samples, 4.44%)</title><rect x="1269.7" y="125" width="79.1" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1272.70" y="135.5" >std::ist..</text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringstream::str (83 samples, 1.06%)</title><rect x="687.6" y="173" width="18.9" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="690.62" y="183.5" ></text>
+</g>
+<g >
+<title>std::operator== (16 samples, 0.20%)</title><rect x="1749.0" y="205" width="3.6" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1751.96" y="215.5" ></text>
+</g>
+<g >
+<title>std::basic_spanbuf::span (2 samples, 0.03%)</title><rect x="407.2" y="173" width="0.4" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="410.18" y="183.5" ></text>
+</g>
+<g >
+<title>[unknown] (16 samples, 0.20%)</title><rect x="676.7" y="77" width="3.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="679.67" y="87.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_Alloc_hider::_Alloc_hider (2 samples, 0.03%)</title><rect x="690.8" y="125" width="0.5" height="15.0" fill="rgb(243,146,41)" rx="2" ry="2" />
+<text  x="693.81" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (4 samples, 0.05%)</title><rect x="393.5" y="125" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="396.50" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::operator=@plt (5 samples, 0.06%)</title><rect x="606.7" y="125" width="1.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="609.68" y="135.5" ></text>
+</g>
+<g >
+<title>parse_timestamp (5,486 samples, 70.27%)</title><rect x="339.0" y="205" width="1250.8" height="15.0" fill="rgb(239,149,38)" rx="2" ry="2" />
+<text  x="342.00" y="215.5" >parse_timestamp</text>
+</g>
+<g >
+<title>std::locale::locale@plt (3 samples, 0.04%)</title><rect x="638.1" y="93" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="641.14" y="103.5" ></text>
+</g>
+<g >
+<title>std::__atomic_base::load (2 samples, 0.03%)</title><rect x="1787.7" y="221" width="0.5" height="15.0" fill="rgb(243,146,41)" rx="2" ry="2" />
+<text  x="1790.72" y="231.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::get_string (142 samples, 1.82%)</title><rect x="1673.3" y="173" width="32.3" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1676.26" y="183.5" >si..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (3 samples, 0.04%)</title><rect x="1720.7" y="93" width="0.7" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1723.69" y="103.5" ></text>
+</g>
+<g >
+<title>str_to_mpn (102 samples, 1.31%)</title><rect x="237.5" y="157" width="23.3" height="15.0" fill="rgb(252,140,51)" rx="2" ry="2" />
+<text  x="240.54" y="167.5" >s..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::skip_child (20 samples, 0.26%)</title><rect x="1709.1" y="173" width="4.5" height="15.0" fill="rgb(238,156,37)" rx="2" ry="2" />
+<text  x="1712.06" y="183.5" ></text>
+</g>
+<g >
+<title>__GI___fegetround (23 samples, 0.29%)</title><rect x="523.2" y="157" width="5.3" height="15.0" fill="rgb(248,119,48)" rx="2" ry="2" />
+<text  x="526.23" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::classic (7 samples, 0.09%)</title><rect x="1451.4" y="173" width="1.6" height="15.0" fill="rgb(227,146,25)" rx="2" ry="2" />
+<text  x="1454.42" y="183.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (8 samples, 0.10%)</title><rect x="568.4" y="141" width="1.8" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="571.37" y="151.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_dispose_callbacks (10 samples, 0.13%)</title><rect x="412.9" y="141" width="2.3" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="415.88" y="151.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration::duration (2 samples, 0.03%)</title><rect x="1400.1" y="141" width="0.5" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="1403.12" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::document::get_object (5 samples, 0.06%)</title><rect x="1591.0" y="173" width="1.1" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1593.96" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::operator[] (23 samples, 0.29%)</title><rect x="1592.1" y="189" width="5.2" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1595.10" y="199.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_S_copy (8 samples, 0.10%)</title><rect x="1734.8" y="125" width="1.8" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="1737.82" y="135.5" ></text>
+</g>
+<g >
+<title>memcpy@plt (2 samples, 0.03%)</title><rect x="1736.2" y="93" width="0.4" height="15.0" fill="rgb(231,144,29)" rx="2" ry="2" />
+<text  x="1739.19" y="103.5" ></text>
+</g>
+<g >
+<title>operator new (3 samples, 0.04%)</title><rect x="11.1" y="237" width="0.7" height="15.0" fill="rgb(235,195,33)" rx="2" ry="2" />
+<text  x="14.14" y="247.5" ></text>
+</g>
+<g >
+<title>std::ios_base::~ios_base@plt (2 samples, 0.03%)</title><rect x="416.1" y="157" width="0.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="419.07" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (166 samples, 2.13%)</title><rect x="63.1" y="237" width="37.9" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="66.12" y="247.5" >std..</text>
+</g>
+<g >
+<title>std::chrono::operator (2 samples, 0.03%)</title><rect x="1359.1" y="173" width="0.4" height="15.0" fill="rgb(241,146,39)" rx="2" ry="2" />
+<text  x="1362.08" y="183.5" ></text>
+</g>
+<g >
+<title>__memcpy_chk@plt (14 samples, 0.18%)</title><rect x="175.5" y="157" width="3.2" height="15.0" fill="rgb(231,151,29)" rx="2" ry="2" />
+<text  x="178.53" y="167.5" ></text>
+</g>
+<g >
+<title>std::allocator_traits::construct (42 samples, 0.54%)</title><rect x="1776.1" y="189" width="9.6" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1779.09" y="199.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (8 samples, 0.10%)</title><rect x="1175.8" y="125" width="1.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1178.77" y="135.5" ></text>
+</g>
+<g >
+<title>std::istream::get (527 samples, 6.75%)</title><rect x="736.0" y="157" width="120.1" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="738.95" y="167.5" >std::istream::..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (3 samples, 0.04%)</title><rect x="1710.4" y="141" width="0.7" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1713.43" y="151.5" ></text>
+</g>
+<g >
+<title>std::span::span (2 samples, 0.03%)</title><rect x="1788.2" y="237" width="0.4" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1791.18" y="247.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (6 samples, 0.08%)</title><rect x="1440.0" y="157" width="1.4" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1443.02" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::start_container (3 samples, 0.04%)</title><rect x="1591.0" y="125" width="0.6" height="15.0" fill="rgb(244,156,43)" rx="2" ry="2" />
+<text  x="1593.96" y="135.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::basic_string (16 samples, 0.20%)</title><rect x="1733.0" y="173" width="3.6" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1736.00" y="183.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id@plt (5 samples, 0.06%)</title><rect x="1588.7" y="141" width="1.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1591.68" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::get (14 samples, 0.18%)</title><rect x="16.2" y="205" width="3.1" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="19.16" y="215.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (21 samples, 0.27%)</title><rect x="388.7" y="125" width="4.8" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="391.71" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (3 samples, 0.04%)</title><rect x="1592.6" y="109" width="0.6" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1595.55" y="119.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_call_callbacks@plt (2 samples, 0.03%)</title><rect x="711.6" y="125" width="0.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="714.56" y="135.5" ></text>
+</g>
+<g >
+<title>malloc (11 samples, 0.14%)</title><rect x="1663.2" y="141" width="2.5" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="1666.23" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::array::start (3 samples, 0.04%)</title><rect x="1670.8" y="157" width="0.6" height="15.0" fill="rgb(239,156,37)" rx="2" ry="2" />
+<text  x="1673.76" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_streambuf::pptr (7 samples, 0.09%)</title><rect x="700.2" y="125" width="1.6" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="703.16" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::get_string (142 samples, 1.82%)</title><rect x="1673.3" y="189" width="32.3" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1676.26" y="199.5" >si..</text>
+</g>
+<g >
+<title>std::basic_streambuf::~basic_streambuf (5 samples, 0.06%)</title><rect x="707.0" y="141" width="1.1" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="710.00" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (145 samples, 1.86%)</title><rect x="30.1" y="237" width="33.0" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="33.06" y="247.5" >st..</text>
+</g>
+<g >
+<title>std::ios_base::ios_base@plt (2 samples, 0.03%)</title><rect x="352.5" y="157" width="0.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="355.46" y="167.5" ></text>
+</g>
+<g >
+<title>__memmove_avx_unaligned_erms (19 samples, 0.24%)</title><rect x="492.9" y="125" width="4.3" height="15.0" fill="rgb(231,151,28)" rx="2" ry="2" />
+<text  x="495.91" y="135.5" ></text>
+</g>
+<g >
+<title>__mpn_mul (3 samples, 0.04%)</title><rect x="10.2" y="237" width="0.7" height="15.0" fill="rgb(232,151,30)" rx="2" ry="2" />
+<text  x="13.23" y="247.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::find_field_unordered_raw (23 samples, 0.29%)</title><rect x="1592.1" y="141" width="5.2" height="15.0" fill="rgb(225,156,22)" rx="2" ry="2" />
+<text  x="1595.10" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::start_root_object (5 samples, 0.06%)</title><rect x="1591.0" y="141" width="1.1" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1593.96" y="151.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::~basic_stringbuf (5 samples, 0.06%)</title><rect x="707.0" y="157" width="1.1" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="710.00" y="167.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_try_read_digit (8 samples, 0.10%)</title><rect x="19.3" y="189" width="1.9" height="15.0" fill="rgb(233,146,30)" rx="2" ry="2" />
+<text  x="22.35" y="199.5" ></text>
+</g>
+<g >
+<title>std::locale::operator= (10 samples, 0.13%)</title><rect x="638.8" y="93" width="2.3" height="15.0" fill="rgb(246,146,45)" rx="2" ry="2" />
+<text  x="641.83" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::start_container (2 samples, 0.03%)</title><rect x="1670.8" y="125" width="0.4" height="15.0" fill="rgb(244,156,43)" rx="2" ry="2" />
+<text  x="1673.76" y="135.5" ></text>
+</g>
+<g >
+<title>__dynamic_cast (38 samples, 0.49%)</title><rect x="1579.1" y="141" width="8.7" height="15.0" fill="rgb(238,141,36)" rx="2" ry="2" />
+<text  x="1582.10" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (13 samples, 0.17%)</title><rect x="635.2" y="93" width="2.9" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="638.18" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::get_uint64 (8 samples, 0.10%)</title><rect x="1671.4" y="157" width="1.9" height="15.0" fill="rgb(234,156,32)" rx="2" ry="2" />
+<text  x="1674.44" y="167.5" ></text>
+</g>
+<g >
+<title>__mpn_mul_1 (19 samples, 0.24%)</title><rect x="200.6" y="157" width="4.3" height="15.0" fill="rgb(231,151,29)" rx="2" ry="2" />
+<text  x="203.61" y="167.5" ></text>
+</g>
+<g >
+<title>memcpy@plt (6 samples, 0.08%)</title><rect x="298.9" y="189" width="1.3" height="15.0" fill="rgb(231,144,29)" rx="2" ry="2" />
+<text  x="301.88" y="199.5" ></text>
+</g>
+<g >
+<title>std::__detail::__from_chars_alnum (123 samples, 1.58%)</title><rect x="311.0" y="173" width="28.0" height="15.0" fill="rgb(230,146,27)" rx="2" ry="2" />
+<text  x="313.96" y="183.5" >s..</text>
+</g>
+<g >
+<title>std::locale::locale (10 samples, 0.13%)</title><rect x="1404.9" y="157" width="2.3" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1407.91" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (13 samples, 0.17%)</title><rect x="1122.9" y="93" width="2.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1125.87" y="103.5" ></text>
+</g>
+<g >
+<title>std::basic_string_view::substr (8 samples, 0.10%)</title><rect x="305.3" y="189" width="1.8" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="308.26" y="199.5" ></text>
+</g>
+<g >
+<title>std::ios_base::getloc (16 samples, 0.20%)</title><rect x="1404.5" y="173" width="3.6" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1407.45" y="183.5" ></text>
+</g>
+<g >
+<title>mdp::coinbase::Parser::decode (730 samples, 9.35%)</title><rect x="102.1" y="253" width="166.5" height="15.0" fill="rgb(250,140,49)" rx="2" ry="2" />
+<text  x="105.11" y="263.5" >mdp::coinbase::Parse..</text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::operator() (5,130 samples, 65.71%)</title><rect x="420.2" y="189" width="1169.6" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="423.17" y="199.5" >std::chrono::__detail::_Parser::operator()</text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_signed (9 samples, 0.12%)</title><rect x="19.3" y="221" width="2.1" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="22.35" y="231.5" ></text>
+</g>
+<g >
+<title>parse_unsigned (8 samples, 0.10%)</title><rect x="1671.4" y="141" width="1.9" height="15.0" fill="rgb(251,149,51)" rx="2" ry="2" />
+<text  x="1674.44" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::document::document (5 samples, 0.06%)</title><rect x="1589.8" y="205" width="1.2" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1592.82" y="215.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_try_read_digit (14 samples, 0.18%)</title><rect x="21.9" y="205" width="3.1" height="15.0" fill="rgb(233,146,30)" rx="2" ry="2" />
+<text  x="24.86" y="215.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (27 samples, 0.35%)</title><rect x="1006.1" y="125" width="6.2" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1009.13" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration::duration (6 samples, 0.08%)</title><rect x="1385.3" y="141" width="1.4" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="1388.30" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (46 samples, 0.59%)</title><rect x="922.0" y="141" width="10.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="925.00" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (3 samples, 0.04%)</title><rect x="570.2" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="573.20" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (5 samples, 0.06%)</title><rect x="352.9" y="157" width="1.2" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="355.91" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init (197 samples, 2.52%)</title><rect x="355.2" y="157" width="44.9" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="358.19" y="167.5" >std:..</text>
+</g>
+<g >
+<title>std::__detail::__from_chars_alnum (51 samples, 0.65%)</title><rect x="1737.3" y="189" width="11.7" height="15.0" fill="rgb(230,146,27)" rx="2" ry="2" />
+<text  x="1740.33" y="199.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (26 samples, 0.33%)</title><rect x="674.4" y="93" width="5.9" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="677.39" y="103.5" ></text>
+</g>
+<g >
+<title>std::ios_base::ios_base (15 samples, 0.19%)</title><rect x="349.0" y="157" width="3.5" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="352.04" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_string_view::find (22 samples, 0.28%)</title><rect x="300.2" y="189" width="5.1" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="303.24" y="199.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_dispose_callbacks (3 samples, 0.04%)</title><rect x="712.0" y="125" width="0.7" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="715.01" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (4 samples, 0.05%)</title><rect x="604.9" y="125" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="607.85" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::get_raw_json_string (18 samples, 0.23%)</title><rect x="1673.3" y="157" width="4.1" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1676.26" y="167.5" ></text>
+</g>
+<g >
+<title>operator new[] (28 samples, 0.36%)</title><rect x="1659.4" y="173" width="6.3" height="15.0" fill="rgb(238,195,37)" rx="2" ry="2" />
+<text  x="1662.36" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::padded_string::~padded_string (22 samples, 0.28%)</title><rect x="1665.7" y="205" width="5.1" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1668.74" y="215.5" ></text>
+</g>
+<g >
+<title>std::__detail::__from_chars_alnum_to_val (6 samples, 0.08%)</title><rect x="1747.6" y="173" width="1.4" height="15.0" fill="rgb(224,146,21)" rx="2" ry="2" />
+<text  x="1750.59" y="183.5" ></text>
+</g>
+<g >
+<title>__mpn_mul (47 samples, 0.60%)</title><rect x="194.2" y="173" width="10.7" height="15.0" fill="rgb(232,151,30)" rx="2" ry="2" />
+<text  x="197.22" y="183.5" ></text>
+</g>
+<g >
+<title>std::chrono::year_month_day_last::day (9 samples, 0.12%)</title><rect x="1400.6" y="173" width="2.0" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="1403.58" y="183.5" ></text>
+</g>
+<g >
+<title>tcache_get_n (2 samples, 0.03%)</title><rect x="1665.3" y="109" width="0.4" height="15.0" fill="rgb(241,178,40)" rx="2" ry="2" />
+<text  x="1668.28" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::object::find_field_unordered (23 samples, 0.29%)</title><rect x="1592.1" y="157" width="5.2" height="15.0" fill="rgb(248,156,47)" rx="2" ry="2" />
+<text  x="1595.10" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::get@plt (24 samples, 0.31%)</title><rect x="856.1" y="157" width="5.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="859.11" y="167.5" ></text>
+</g>
+<g >
+<title>std::chrono::operator- (8 samples, 0.10%)</title><rect x="1379.4" y="141" width="1.8" height="15.0" fill="rgb(239,146,38)" rx="2" ry="2" />
+<text  x="1382.37" y="151.5" ></text>
+</g>
+<g >
+<title>__memcmp_avx2_movbe (79 samples, 1.01%)</title><rect x="1755.1" y="93" width="18.0" height="15.0" fill="rgb(235,151,33)" rx="2" ry="2" />
+<text  x="1758.12" y="103.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration_cast (79 samples, 1.01%)</title><rect x="1361.4" y="141" width="18.0" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1364.36" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale (7 samples, 0.09%)</title><rect x="397.1" y="125" width="1.6" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="400.14" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::field_key (6 samples, 0.08%)</title><rect x="1592.1" y="125" width="1.4" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1595.10" y="135.5" ></text>
+</g>
+<g >
+<title>std::istream::get (10 samples, 0.13%)</title><rect x="21.9" y="189" width="2.2" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="24.86" y="199.5" ></text>
+</g>
+<g >
+<title>mdp::coinbase::SequenceTracker::observe (4 samples, 0.05%)</title><rect x="1785.7" y="221" width="0.9" height="15.0" fill="rgb(240,140,38)" rx="2" ry="2" />
+<text  x="1788.67" y="231.5" ></text>
+</g>
+<g >
+<title>round_away (8 samples, 0.10%)</title><rect x="232.1" y="157" width="1.8" height="15.0" fill="rgb(235,164,33)" rx="2" ry="2" />
+<text  x="235.07" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::json_iterator (5 samples, 0.06%)</title><rect x="1589.8" y="189" width="1.2" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1592.82" y="199.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration_cast (3 samples, 0.04%)</title><rect x="1358.2" y="157" width="0.7" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1361.17" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::unescape (124 samples, 1.59%)</title><rect x="1677.4" y="157" width="28.2" height="15.0" fill="rgb(250,156,49)" rx="2" ry="2" />
+<text  x="1680.37" y="167.5" >s..</text>
+</g>
+<g >
+<title>std::istream::get (67 samples, 0.86%)</title><rect x="1420.4" y="173" width="15.3" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1423.41" y="183.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init (173 samples, 2.22%)</title><rect x="570.9" y="157" width="39.4" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="573.88" y="167.5" >std..</text>
+</g>
+<g >
+<title>std::use_facet (37 samples, 0.47%)</title><rect x="1412.0" y="157" width="8.4" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="1414.98" y="167.5" ></text>
+</g>
+<g >
+<title>std::from_chars@plt (4 samples, 0.05%)</title><rect x="1403.5" y="173" width="1.0" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1406.54" y="183.5" ></text>
+</g>
+<g >
+<title>unlink_chunk.isra.0 (2 samples, 0.03%)</title><rect x="1666.2" y="141" width="0.5" height="15.0" fill="rgb(238,173,36)" rx="2" ry="2" />
+<text  x="1669.20" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id@plt (8 samples, 0.10%)</title><rect x="378.2" y="125" width="1.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="381.22" y="135.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_dispose_callbacks@plt (4 samples, 0.05%)</title><rect x="415.2" y="141" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="418.16" y="151.5" ></text>
+</g>
+<g >
+<title>__mpn_lshift (21 samples, 0.27%)</title><rect x="189.4" y="173" width="4.8" height="15.0" fill="rgb(234,151,32)" rx="2" ry="2" />
+<text  x="192.44" y="183.5" ></text>
+</g>
+<g >
+<title>std::__detail::__from_chars_alnum_to_val (17 samples, 0.22%)</title><rect x="335.1" y="157" width="3.9" height="15.0" fill="rgb(224,146,21)" rx="2" ry="2" />
+<text  x="338.13" y="167.5" ></text>
+</g>
+<g >
+<title>__uselocale (32 samples, 0.41%)</title><rect x="533.7" y="157" width="7.3" height="15.0" fill="rgb(242,125,41)" rx="2" ry="2" />
+<text  x="536.72" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init (167 samples, 2.14%)</title><rect x="648.9" y="125" width="38.0" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="651.86" y="135.5" >std..</text>
+</g>
+<g >
+<title>std::basic_ios::basic_ios (52 samples, 0.67%)</title><rect x="559.0" y="157" width="11.9" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="562.03" y="167.5" ></text>
+</g>
+<g >
+<title>std::ctype::is (17 samples, 0.22%)</title><rect x="1408.1" y="157" width="3.9" height="15.0" fill="rgb(232,146,30)" rx="2" ry="2" />
+<text  x="1411.10" y="167.5" ></text>
+</g>
+<g >
+<title>std::chrono::year_month_day::operator std::chrono::time_point (20 samples, 0.26%)</title><rect x="1396.0" y="173" width="4.6" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1399.02" y="183.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (76 samples, 0.97%)</title><rect x="1241.4" y="109" width="17.4" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1244.43" y="119.5" ></text>
+</g>
+<g >
+<title>std::basic_iostream::~basic_iostream (8 samples, 0.10%)</title><rect x="713.4" y="157" width="1.8" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="716.38" y="167.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_unsigned (781 samples, 10.00%)</title><rect x="1178.3" y="157" width="178.0" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="1181.27" y="167.5" >std::chrono::__detail:..</text>
+</g>
+<g >
+<title>std::locale::id::_M_id@plt (8 samples, 0.10%)</title><rect x="590.3" y="125" width="1.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="593.26" y="135.5" ></text>
+</g>
+<g >
+<title>__dynamic_cast (2 samples, 0.03%)</title><rect x="28.0" y="205" width="0.5" height="15.0" fill="rgb(238,141,36)" rx="2" ry="2" />
+<text  x="31.01" y="215.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::get_string (142 samples, 1.82%)</title><rect x="1673.3" y="205" width="32.3" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1676.26" y="215.5" >si..</text>
+</g>
+<g >
+<title>std::vector::operator[] (4 samples, 0.05%)</title><rect x="1786.6" y="221" width="0.9" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1789.58" y="231.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::operator++ (34 samples, 0.44%)</title><rect x="1705.9" y="205" width="7.7" height="15.0" fill="rgb(234,156,32)" rx="2" ry="2" />
+<text  x="1708.87" y="215.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration::duration (2 samples, 0.03%)</title><rect x="1381.2" y="125" width="0.5" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="1384.20" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::peek (3 samples, 0.04%)</title><rect x="1676.7" y="109" width="0.7" height="15.0" fill="rgb(237,156,35)" rx="2" ry="2" />
+<text  x="1679.68" y="119.5" ></text>
+</g>
+<g >
+<title>std::chrono::operator (2 samples, 0.03%)</title><rect x="1381.2" y="141" width="0.5" height="15.0" fill="rgb(241,146,39)" rx="2" ry="2" />
+<text  x="1384.20" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (7 samples, 0.09%)</title><rect x="1174.2" y="125" width="1.6" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1177.17" y="135.5" ></text>
+</g>
+<g >
+<title>std::__uniq_ptr_impl::_M_ptr (2 samples, 0.03%)</title><rect x="1705.2" y="61" width="0.4" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="1708.18" y="71.5" ></text>
+</g>
+<g >
+<title>next (6,663 samples, 85.35%)</title><rect x="268.6" y="237" width="1519.1" height="15.0" fill="rgb(230,219,27)" rx="2" ry="2" />
+<text  x="271.55" y="247.5" >next</text>
+</g>
+<g >
+<title>_int_free_create_chunk (2 samples, 0.03%)</title><rect x="1666.2" y="157" width="0.5" height="15.0" fill="rgb(236,153,34)" rx="2" ry="2" />
+<text  x="1669.20" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::padded_string_view::remove_utf8_bom (3 samples, 0.04%)</title><rect x="1647.5" y="189" width="0.7" height="15.0" fill="rgb(236,156,35)" rx="2" ry="2" />
+<text  x="1650.50" y="199.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale (3 samples, 0.04%)</title><rect x="1455.3" y="173" width="0.7" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1458.30" y="183.5" ></text>
+</g>
+<g >
+<title>std::istream::get (5 samples, 0.06%)</title><rect x="25.0" y="237" width="1.2" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="28.05" y="247.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (53 samples, 0.68%)</title><rect x="994.1" y="125" width="12.0" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="997.05" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (17 samples, 0.22%)</title><rect x="554.9" y="125" width="3.9" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="557.92" y="135.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::~basic_ios (53 samples, 0.68%)</title><rect x="407.6" y="173" width="12.1" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="410.63" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::start_container (8 samples, 0.10%)</title><rect x="1714.1" y="109" width="1.8" height="15.0" fill="rgb(244,156,43)" rx="2" ry="2" />
+<text  x="1717.08" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::find_field_unordered_raw (73 samples, 0.94%)</title><rect x="1716.4" y="125" width="16.6" height="15.0" fill="rgb(225,156,22)" rx="2" ry="2" />
+<text  x="1719.36" y="135.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init (83 samples, 1.06%)</title><rect x="380.5" y="141" width="18.9" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="383.50" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (41 samples, 0.53%)</title><rect x="1339.5" y="109" width="9.3" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1342.47" y="119.5" ></text>
+</g>
+<g >
+<title>all (7,807 samples, 100%)</title><rect x="10.0" y="285" width="1780.0" height="15.0" fill="rgb(255,230,55)" rx="2" ry="2" />
+<text  x="13.00" y="295.5" ></text>
+</g>
+<g >
+<title>std::istream::get (279 samples, 3.57%)</title><rect x="948.7" y="141" width="63.6" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="951.68" y="151.5" >std::i..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (11 samples, 0.14%)</title><rect x="1711.1" y="125" width="2.5" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1714.11" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::operator()::lambda::operator() (1,836 samples, 23.52%)</title><rect x="939.6" y="173" width="418.6" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="942.56" y="183.5" >std::chrono::__detail::_Parser::operator()::lambda::ope..</text>
+</g>
+<g >
+<title>std::basic_ios::init@plt (3 samples, 0.04%)</title><rect x="686.9" y="125" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="689.93" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale (8 samples, 0.10%)</title><rect x="641.8" y="93" width="1.8" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="644.79" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::key_matches (7 samples, 0.09%)</title><rect x="1595.7" y="125" width="1.6" height="15.0" fill="rgb(238,156,36)" rx="2" ry="2" />
+<text  x="1598.74" y="135.5" ></text>
+</g>
+<g >
+<title>std::istream::get (13 samples, 0.17%)</title><rect x="13.2" y="221" width="3.0" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="16.19" y="231.5" ></text>
+</g>
+<g >
+<title>[unknown] (2 samples, 0.03%)</title><rect x="1452.6" y="157" width="0.4" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1455.56" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init (147 samples, 1.88%)</title><rect x="611.7" y="125" width="33.5" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="614.69" y="135.5" >st..</text>
+</g>
+<g >
+<title>std::basic_ispanstream::~basic_ispanstream (55 samples, 0.70%)</title><rect x="407.6" y="189" width="12.6" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="410.63" y="199.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_try_read_digit (983 samples, 12.59%)</title><rect x="715.4" y="173" width="224.2" height="15.0" fill="rgb(233,146,30)" rx="2" ry="2" />
+<text  x="718.43" y="183.5" >std::chrono::__detail::_Pars..</text>
+</g>
+<g >
+<title>std::locale::operator= (4 samples, 0.05%)</title><rect x="605.8" y="125" width="0.9" height="15.0" fill="rgb(246,146,45)" rx="2" ry="2" />
+<text  x="608.77" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::year_month_day::_M_days_since_epoch (20 samples, 0.26%)</title><rect x="1396.0" y="157" width="4.6" height="15.0" fill="rgb(245,146,45)" rx="2" ry="2" />
+<text  x="1399.02" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::raw_json_string::unescape (124 samples, 1.59%)</title><rect x="1677.4" y="141" width="28.2" height="15.0" fill="rgb(250,156,49)" rx="2" ry="2" />
+<text  x="1680.37" y="151.5" >s..</text>
+</g>
+<g >
+<title>std::__try_use_facet (70 samples, 0.90%)</title><rect x="1573.9" y="157" width="15.9" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="1576.86" y="167.5" ></text>
+</g>
+<g >
+<title>std::from_chars (140 samples, 1.79%)</title><rect x="307.1" y="189" width="31.9" height="15.0" fill="rgb(241,146,39)" rx="2" ry="2" />
+<text  x="310.08" y="199.5" >st..</text>
+</g>
+<g >
+<title>strspn@plt (7 samples, 0.09%)</title><rect x="518.9" y="141" width="1.6" height="15.0" fill="rgb(231,140,29)" rx="2" ry="2" />
+<text  x="521.90" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (311 samples, 3.98%)</title><rect x="861.6" y="157" width="70.9" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="864.58" y="167.5" >std::is..</text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale@plt (4 samples, 0.05%)</title><rect x="669.1" y="109" width="1.0" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="672.15" y="119.5" ></text>
+</g>
+<g >
+<title>__dynamic_cast@plt (4 samples, 0.05%)</title><rect x="1587.8" y="141" width="0.9" height="15.0" fill="rgb(231,141,29)" rx="2" ry="2" />
+<text  x="1590.76" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (33 samples, 0.42%)</title><rect x="1258.8" y="109" width="7.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1261.76" y="119.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::basic_stringbuf (19 samples, 0.24%)</title><rect x="554.7" y="157" width="4.3" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="557.69" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::check_root_object (2 samples, 0.03%)</title><rect x="1591.6" y="109" width="0.5" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1594.64" y="119.5" ></text>
+</g>
+<g >
+<title>std::istream::peek@plt (31 samples, 0.40%)</title><rect x="932.5" y="157" width="7.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="935.49" y="167.5" ></text>
+</g>
+<g >
+<title>[unknown] (7 samples, 0.09%)</title><rect x="557.2" y="109" width="1.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="560.20" y="119.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::overflow (28 samples, 0.36%)</title><rect x="1538.3" y="157" width="6.4" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1541.29" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale@plt (4 samples, 0.05%)</title><rect x="1456.0" y="173" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1458.98" y="183.5" ></text>
+</g>
+<g >
+<title>std::__sv_check (2 samples, 0.03%)</title><rect x="306.2" y="173" width="0.4" height="15.0" fill="rgb(239,146,37)" rx="2" ry="2" />
+<text  x="309.17" y="183.5" ></text>
+</g>
+<g >
+<title>__GI_____strtold_l_internal (3 samples, 0.04%)</title><rect x="10.2" y="253" width="0.7" height="15.0" fill="rgb(229,119,27)" rx="2" ry="2" />
+<text  x="13.23" y="263.5" ></text>
+</g>
+<g >
+<title>run (6,672 samples, 85.46%)</title><rect x="268.6" y="253" width="1521.2" height="15.0" fill="rgb(243,156,41)" rx="2" ry="2" />
+<text  x="271.55" y="263.5" >run</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (3 samples, 0.04%)</title><rect x="1710.4" y="125" width="0.7" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1713.43" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_chr (593 samples, 7.60%)</title><rect x="940.0" y="157" width="135.2" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="943.01" y="167.5" >std::chrono::__d..</text>
+</g>
+<g >
+<title>[unknown] (15 samples, 0.19%)</title><rect x="390.1" y="109" width="3.4" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="393.08" y="119.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::init@plt (4 samples, 0.05%)</title><rect x="645.2" y="125" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="648.21" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::begin (3 samples, 0.04%)</title><rect x="1670.8" y="205" width="0.6" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1673.76" y="215.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (26 samples, 0.33%)</title><rect x="598.9" y="125" width="6.0" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="601.93" y="135.5" ></text>
+</g>
+<g >
+<title>_mm_cmpeq_epi8 (5 samples, 0.06%)</title><rect x="512.1" y="125" width="1.1" height="15.0" fill="rgb(235,136,33)" rx="2" ry="2" />
+<text  x="515.06" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::operator[] (85 samples, 1.09%)</title><rect x="1713.6" y="189" width="19.4" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1716.62" y="199.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::peek (3 samples, 0.04%)</title><rect x="1676.7" y="125" width="0.7" height="15.0" fill="rgb(237,156,35)" rx="2" ry="2" />
+<text  x="1679.68" y="135.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init (73 samples, 0.94%)</title><rect x="670.1" y="109" width="16.6" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="673.06" y="119.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (26 samples, 0.33%)</title><rect x="1444.8" y="173" width="5.9" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1447.81" y="183.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_call_callbacks (5 samples, 0.06%)</title><rect x="710.4" y="125" width="1.2" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="713.42" y="135.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale@plt (3 samples, 0.04%)</title><rect x="629.5" y="109" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="632.48" y="119.5" ></text>
+</g>
+<g >
+<title>[unknown] (47 samples, 0.60%)</title><rect x="486.7" y="141" width="10.8" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="489.75" y="151.5" ></text>
+</g>
+<g >
+<title>std::operator&gt;= (3 samples, 0.04%)</title><rect x="1456.9" y="173" width="0.7" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="1459.89" y="183.5" ></text>
+</g>
+<g >
+<title>std::chrono::__duration_cast_impl::__cast (6 samples, 0.08%)</title><rect x="1385.3" y="109" width="1.4" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1388.30" y="119.5" ></text>
+</g>
+<g >
+<title>mdp::coinbase::Parser::decode (6,643 samples, 85.09%)</title><rect x="271.1" y="221" width="1514.6" height="15.0" fill="rgb(250,140,49)" rx="2" ry="2" />
+<text  x="274.06" y="231.5" >mdp::coinbase::Parser::decode</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::raw_json_string::unsafe_is_equal (7 samples, 0.09%)</title><rect x="1595.7" y="109" width="1.6" height="15.0" fill="rgb(224,156,21)" rx="2" ry="2" />
+<text  x="1598.74" y="119.5" ></text>
+</g>
+<g >
+<title>get_rounding_mode (17 samples, 0.22%)</title><rect x="228.2" y="157" width="3.9" height="15.0" fill="rgb(250,170,49)" rx="2" ry="2" />
+<text  x="231.20" y="167.5" ></text>
+</g>
+<g >
+<title>_int_free_chunk (4 samples, 0.05%)</title><rect x="1665.7" y="189" width="1.0" height="15.0" fill="rgb(236,153,34)" rx="2" ry="2" />
+<text  x="1668.74" y="199.5" ></text>
+</g>
+<g >
+<title>std::istream::get@plt (12 samples, 0.15%)</title><rect x="1125.8" y="109" width="2.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1128.83" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::operator[] (85 samples, 1.09%)</title><rect x="1713.6" y="205" width="19.4" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1716.62" y="215.5" ></text>
+</g>
+<g >
+<title>__newlocale (17 samples, 0.22%)</title><rect x="529.8" y="157" width="3.9" height="15.0" fill="rgb(242,148,41)" rx="2" ry="2" />
+<text  x="532.84" y="167.5" ></text>
+</g>
+<g >
+<title>std::from_chars (4 samples, 0.05%)</title><rect x="1402.6" y="173" width="0.9" height="15.0" fill="rgb(241,146,39)" rx="2" ry="2" />
+<text  x="1405.63" y="183.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::_M_pbump (7 samples, 0.09%)</title><rect x="701.8" y="141" width="1.5" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="704.75" y="151.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration_cast (6 samples, 0.08%)</title><rect x="1385.3" y="125" width="1.4" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1388.30" y="135.5" ></text>
+</g>
+<g >
+<title>[unknown] (12 samples, 0.15%)</title><rect x="602.1" y="109" width="2.8" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="605.12" y="119.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_signed (452 samples, 5.79%)</title><rect x="1075.2" y="157" width="103.1" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="1078.22" y="167.5" >std::chrono:..</text>
+</g>
+<g >
+<title>std::basic_ios::basic_ios (5 samples, 0.06%)</title><rect x="11.8" y="221" width="1.2" height="15.0" fill="rgb(238,146,37)" rx="2" ry="2" />
+<text  x="14.82" y="231.5" ></text>
+</g>
+<g >
+<title>std::operator== (92 samples, 1.18%)</title><rect x="1752.8" y="125" width="21.0" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1755.84" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::skip_child (11 samples, 0.14%)</title><rect x="1711.1" y="141" width="2.5" height="15.0" fill="rgb(238,156,37)" rx="2" ry="2" />
+<text  x="1714.11" y="151.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringstream::basic_stringstream (5 samples, 0.06%)</title><rect x="11.8" y="237" width="1.2" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="14.82" y="247.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::basic_string (16 samples, 0.20%)</title><rect x="1733.0" y="205" width="3.6" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1736.00" y="215.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (5 samples, 0.06%)</title><rect x="1434.5" y="157" width="1.2" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1437.55" y="167.5" ></text>
+</g>
+<g >
+<title>std::char_traits::copy (34 samples, 0.44%)</title><rect x="692.2" y="125" width="7.7" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="695.18" y="135.5" ></text>
+</g>
+<g >
+<title>__m128i_shift_right (43 samples, 0.55%)</title><rect x="502.3" y="125" width="9.8" height="15.0" fill="rgb(234,151,32)" rx="2" ry="2" />
+<text  x="505.25" y="135.5" ></text>
+</g>
+<g >
+<title>tcache_get (2 samples, 0.03%)</title><rect x="1665.3" y="125" width="0.4" height="15.0" fill="rgb(237,178,35)" rx="2" ry="2" />
+<text  x="1668.28" y="135.5" ></text>
+</g>
+<g >
+<title>std::pmr::memory_resource::~memory_resource@plt (2 samples, 0.03%)</title><rect x="542.6" y="157" width="0.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="545.61" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale (83 samples, 1.06%)</title><rect x="573.2" y="141" width="18.9" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="576.16" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id (6 samples, 0.08%)</title><rect x="666.0" y="93" width="1.3" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="668.96" y="103.5" ></text>
+</g>
+<g >
+<title>std::chrono::__duration_cast_impl::__cast (3 samples, 0.04%)</title><rect x="1358.2" y="141" width="0.7" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1361.17" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id@plt (6 samples, 0.08%)</title><rect x="1419.0" y="125" width="1.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1422.04" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::parser::unescape (124 samples, 1.59%)</title><rect x="1677.4" y="109" width="28.2" height="15.0" fill="rgb(250,156,49)" rx="2" ry="2" />
+<text  x="1680.37" y="119.5" >s..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (4 samples, 0.05%)</title><rect x="1708.1" y="157" width="1.0" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1711.15" y="167.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::_M_pbump@plt (3 samples, 0.04%)</title><rect x="1544.0" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1546.99" y="151.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_M_set_length (14 samples, 0.18%)</title><rect x="687.6" y="141" width="3.2" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="690.62" y="151.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::basic_string (16 samples, 0.20%)</title><rect x="1733.0" y="189" width="3.6" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1736.00" y="199.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id (4 samples, 0.05%)</title><rect x="626.7" y="93" width="1.0" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="629.74" y="103.5" ></text>
+</g>
+<g >
+<title>std::basic_spanbuf::basic_spanbuf (24 samples, 0.31%)</title><rect x="401.7" y="173" width="5.5" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="404.70" y="183.5" ></text>
+</g>
+<g >
+<title>std::_Hashtable::_M_locate (93 samples, 1.19%)</title><rect x="1752.6" y="173" width="21.2" height="15.0" fill="rgb(245,146,45)" rx="2" ry="2" />
+<text  x="1755.61" y="183.5" ></text>
+</g>
+<g >
+<title>[unknown] (9 samples, 0.12%)</title><rect x="102.1" y="189" width="2.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="105.11" y="199.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::field_value (7 samples, 0.09%)</title><rect x="1593.5" y="125" width="1.6" height="15.0" fill="rgb(245,156,44)" rx="2" ry="2" />
+<text  x="1596.46" y="135.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (3 samples, 0.04%)</title><rect x="1720.7" y="77" width="0.7" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1723.69" y="87.5" ></text>
+</g>
+<g >
+<title>__GI_memcpy (45 samples, 0.58%)</title><rect x="172.1" y="173" width="10.3" height="15.0" fill="rgb(248,119,48)" rx="2" ry="2" />
+<text  x="175.11" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (8 samples, 0.10%)</title><rect x="1722.3" y="77" width="1.8" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1725.28" y="87.5" ></text>
+</g>
+<g >
+<title>std::istream::peek@plt (5 samples, 0.06%)</title><rect x="1443.0" y="173" width="1.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1445.98" y="183.5" ></text>
+</g>
+<g >
+<title>std::ios_base::ios_base (19 samples, 0.24%)</title><rect x="563.1" y="141" width="4.4" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="566.13" y="151.5" ></text>
+</g>
+<g >
+<title>std::basic_streambuf::~basic_streambuf (2 samples, 0.03%)</title><rect x="419.7" y="157" width="0.5" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="422.72" y="167.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init (76 samples, 0.97%)</title><rect x="592.8" y="141" width="17.3" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="595.77" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (63 samples, 0.81%)</title><rect x="1325.1" y="109" width="14.4" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1328.11" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::padded_string::padded_string (77 samples, 0.99%)</title><rect x="1648.2" y="205" width="17.5" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1651.18" y="215.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::_M_sync@plt (2 samples, 0.03%)</title><rect x="706.1" y="141" width="0.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="709.09" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::get_uint64 (8 samples, 0.10%)</title><rect x="1671.4" y="173" width="1.9" height="15.0" fill="rgb(234,156,32)" rx="2" ry="2" />
+<text  x="1674.44" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::document::start_or_resume_object (5 samples, 0.06%)</title><rect x="1591.0" y="189" width="1.1" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1593.96" y="199.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (3 samples, 0.04%)</title><rect x="354.1" y="157" width="0.6" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="357.05" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (88 samples, 1.13%)</title><rect x="825.3" y="141" width="20.1" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="828.33" y="151.5" ></text>
+</g>
+<g >
+<title>std::basic_string_view::compare (14 samples, 0.18%)</title><rect x="1749.4" y="189" width="3.2" height="15.0" fill="rgb(248,146,47)" rx="2" ry="2" />
+<text  x="1752.42" y="199.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init@plt (3 samples, 0.04%)</title><rect x="644.5" y="109" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="647.53" y="119.5" ></text>
+</g>
+<g >
+<title>std::ostream::put (4 samples, 0.05%)</title><rect x="101.0" y="253" width="0.9" height="15.0" fill="rgb(234,146,31)" rx="2" ry="2" />
+<text  x="103.97" y="263.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::begin (3 samples, 0.04%)</title><rect x="1670.8" y="189" width="0.6" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="1673.76" y="199.5" ></text>
+</g>
+<g >
+<title>std::chrono::operator- (20 samples, 0.26%)</title><rect x="1382.1" y="157" width="4.6" height="15.0" fill="rgb(239,146,38)" rx="2" ry="2" />
+<text  x="1385.11" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::object::start (10 samples, 0.13%)</title><rect x="1714.1" y="141" width="2.3" height="15.0" fill="rgb(239,156,37)" rx="2" ry="2" />
+<text  x="1717.08" y="151.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::_M_high_mark (8 samples, 0.10%)</title><rect x="699.9" y="141" width="1.9" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="702.93" y="151.5" ></text>
+</g>
+<g >
+<title>parse_digit (2 samples, 0.03%)</title><rect x="1672.8" y="109" width="0.5" height="15.0" fill="rgb(233,149,30)" rx="2" ry="2" />
+<text  x="1675.81" y="119.5" ></text>
+</g>
+<g >
+<title>__memmove_chk_avx_unaligned_erms (2 samples, 0.03%)</title><rect x="181.9" y="157" width="0.5" height="15.0" fill="rgb(231,151,28)" rx="2" ry="2" />
+<text  x="184.91" y="167.5" ></text>
+</g>
+<g >
+<title>std::use_facet (2 samples, 0.03%)</title><rect x="28.0" y="237" width="0.5" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="31.01" y="247.5" ></text>
+</g>
+<g >
+<title>std::vector::_M_erase_at_end (2 samples, 0.03%)</title><rect x="1789.3" y="221" width="0.5" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="1792.32" y="231.5" ></text>
+</g>
+<g >
+<title>std::basic_istream::basic_istream (206 samples, 2.64%)</title><rect x="354.7" y="173" width="47.0" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="357.74" y="183.5" >std:..</text>
+</g>
+<g >
+<title>std::ios_base::_M_call_callbacks (11 samples, 0.14%)</title><rect x="409.7" y="141" width="2.5" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="412.68" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (30 samples, 0.38%)</title><rect x="1063.6" y="125" width="6.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1066.59" y="135.5" ></text>
+</g>
+<g >
+<title>[unknown] (218 samples, 2.79%)</title><rect x="470.8" y="157" width="49.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="473.79" y="167.5" >[unk..</text>
+</g>
+<g >
+<title>std::basic_iostream::basic_iostream (335 samples, 4.29%)</title><rect x="611.2" y="157" width="76.4" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="614.24" y="167.5" >std::bas..</text>
+</g>
+<g >
+<title>parse_fixed (264 samples, 3.38%)</title><rect x="278.8" y="205" width="60.2" height="15.0" fill="rgb(252,149,52)" rx="2" ry="2" />
+<text  x="281.81" y="215.5" >parse_..</text>
+</g>
+<g >
+<title>_ZSt12construct_atIN3mdp5TradeEJRKS1_EQaant20is_unbounded_array_vIT_ErqXgsnwcvPvLi0E_S4_pispcl7declvalIT0_EEEEEPS4_S7_DpOS6_ (42 samples, 0.54%)</title><rect x="1776.1" y="173" width="9.6" height="15.0" fill="rgb(227,144,24)" rx="2" ry="2" />
+<text  x="1779.09" y="183.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::operator()::lambda::operator() (39 samples, 0.50%)</title><rect x="16.2" y="237" width="8.8" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="19.16" y="247.5" ></text>
+</g>
+<g >
+<title>std::basic_istream::basic_istream (152 samples, 1.95%)</title><rect x="611.5" y="141" width="34.6" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="614.47" y="151.5" >st..</text>
+</g>
+<g >
+<title>std::locale::operator==@plt (4 samples, 0.05%)</title><rect x="1454.4" y="173" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1457.38" y="183.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_S_copy_chars (8 samples, 0.10%)</title><rect x="1734.8" y="141" width="1.8" height="15.0" fill="rgb(241,146,39)" rx="2" ry="2" />
+<text  x="1737.82" y="151.5" ></text>
+</g>
+<g >
+<title>std::ios_base::~ios_base (5 samples, 0.06%)</title><rect x="28.9" y="253" width="1.2" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="31.92" y="263.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (31 samples, 0.40%)</title><rect x="1435.9" y="173" width="7.1" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1438.92" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::get (8 samples, 0.10%)</title><rect x="1671.4" y="189" width="1.9" height="15.0" fill="rgb(237,156,35)" rx="2" ry="2" />
+<text  x="1674.44" y="199.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::object::operator[] (23 samples, 0.29%)</title><rect x="1592.1" y="173" width="5.2" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1595.10" y="183.5" ></text>
+</g>
+<g >
+<title>std::istream::get (350 samples, 4.48%)</title><rect x="1186.5" y="125" width="79.8" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1189.48" y="135.5" >std::ist..</text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_unsigned (16 samples, 0.20%)</title><rect x="21.4" y="221" width="3.6" height="15.0" fill="rgb(251,146,51)" rx="2" ry="2" />
+<text  x="24.40" y="231.5" ></text>
+</g>
+<g >
+<title>std::__try_use_facet (2 samples, 0.03%)</title><rect x="28.0" y="221" width="0.5" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="31.01" y="231.5" ></text>
+</g>
+<g >
+<title>simdjson::simdjson_result::operator[] (73 samples, 0.94%)</title><rect x="1716.4" y="173" width="16.6" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1719.36" y="183.5" ></text>
+</g>
+<g >
+<title>__memchr_avx2 (12 samples, 0.15%)</title><rect x="302.3" y="157" width="2.7" height="15.0" fill="rgb(237,151,35)" rx="2" ry="2" />
+<text  x="305.30" y="167.5" ></text>
+</g>
+<g >
+<title>std::basic_ostream::~basic_ostream (4 samples, 0.05%)</title><rect x="714.3" y="141" width="0.9" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="717.29" y="151.5" ></text>
+</g>
+<g >
+<title>__mpn_construct_long_double (31 samples, 0.40%)</title><rect x="182.4" y="173" width="7.0" height="15.0" fill="rgb(241,151,40)" rx="2" ry="2" />
+<text  x="185.37" y="183.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::_M_pbump (4 samples, 0.05%)</title><rect x="1543.1" y="141" width="0.9" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="1546.08" y="151.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (36 samples, 0.46%)</title><rect x="1153.4" y="93" width="8.2" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1156.42" y="103.5" ></text>
+</g>
+<g >
+<title>std::locale::operator= (7 samples, 0.09%)</title><rect x="394.4" y="125" width="1.6" height="15.0" fill="rgb(246,146,45)" rx="2" ry="2" />
+<text  x="397.41" y="135.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_M_length (4 samples, 0.05%)</title><rect x="687.8" y="125" width="1.0" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="690.85" y="135.5" ></text>
+</g>
+<g >
+<title>std::char_traits::compare (10 samples, 0.13%)</title><rect x="1750.3" y="173" width="2.3" height="15.0" fill="rgb(248,146,47)" rx="2" ry="2" />
+<text  x="1753.33" y="183.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (2 samples, 0.03%)</title><rect x="1670.8" y="109" width="0.4" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1673.76" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::object::operator[] (73 samples, 0.94%)</title><rect x="1716.4" y="157" width="16.6" height="15.0" fill="rgb(242,156,41)" rx="2" ry="2" />
+<text  x="1719.36" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (24 samples, 0.31%)</title><rect x="1117.4" y="93" width="5.5" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1120.40" y="103.5" ></text>
+</g>
+<g >
+<title>[unknown] (16 samples, 0.20%)</title><rect x="402.8" y="125" width="3.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="405.84" y="135.5" ></text>
+</g>
+<g >
+<title>std::ios_base::~ios_base (20 samples, 0.26%)</title><rect x="708.1" y="141" width="4.6" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="711.14" y="151.5" ></text>
+</g>
+<g >
+<title>parse_timestamp (730 samples, 9.35%)</title><rect x="102.1" y="237" width="166.5" height="15.0" fill="rgb(239,149,38)" rx="2" ry="2" />
+<text  x="105.11" y="247.5" >parse_timestamp</text>
+</g>
+<g >
+<title>std::chrono::round (119 samples, 1.52%)</title><rect x="1359.5" y="173" width="27.2" height="15.0" fill="rgb(248,146,48)" rx="2" ry="2" />
+<text  x="1362.54" y="183.5" >s..</text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_try_read_digit (13 samples, 0.17%)</title><rect x="13.2" y="237" width="3.0" height="15.0" fill="rgb(233,146,30)" rx="2" ry="2" />
+<text  x="16.19" y="247.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (240 samples, 3.07%)</title><rect x="1015.7" y="141" width="54.7" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="1018.71" y="151.5" >std::..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::start_object (10 samples, 0.13%)</title><rect x="1714.1" y="125" width="2.3" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1717.08" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale (12 samples, 0.15%)</title><rect x="682.6" y="93" width="2.7" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="685.60" y="103.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_try_read_digit (777 samples, 9.95%)</title><rect x="1179.2" y="141" width="177.1" height="15.0" fill="rgb(233,146,30)" rx="2" ry="2" />
+<text  x="1182.19" y="151.5" >std::chrono::__detail:..</text>
+</g>
+<g >
+<title>std::from_chars (54 samples, 0.69%)</title><rect x="1736.6" y="205" width="12.4" height="15.0" fill="rgb(241,146,39)" rx="2" ry="2" />
+<text  x="1739.65" y="215.5" ></text>
+</g>
+<g >
+<title>__libc_malloc2 (13 samples, 0.17%)</title><rect x="1660.3" y="141" width="2.9" height="15.0" fill="rgb(252,154,52)" rx="2" ry="2" />
+<text  x="1663.27" y="151.5" ></text>
+</g>
+<g >
+<title>_int_malloc (12 samples, 0.15%)</title><rect x="1660.5" y="125" width="2.7" height="15.0" fill="rgb(238,153,36)" rx="2" ry="2" />
+<text  x="1663.50" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::__duration_cast_impl::__cast (79 samples, 1.01%)</title><rect x="1361.4" y="125" width="18.0" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1364.36" y="135.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_stringbuf::_M_sync (11 samples, 0.14%)</title><rect x="703.6" y="141" width="2.5" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="706.58" y="151.5" ></text>
+</g>
+<g >
+<title>std::__detail::_Hashtable_base::_M_key_equals (92 samples, 1.18%)</title><rect x="1752.8" y="157" width="21.0" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="1755.84" y="167.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (4 samples, 0.05%)</title><rect x="24.1" y="189" width="0.9" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="27.14" y="199.5" ></text>
+</g>
+<g >
+<title>std::istream::peek (166 samples, 2.13%)</title><rect x="63.1" y="253" width="37.9" height="15.0" fill="rgb(237,146,35)" rx="2" ry="2" />
+<text  x="66.12" y="263.5" >std..</text>
+</g>
+<g >
+<title>std::basic_spanbuf::~basic_spanbuf (2 samples, 0.03%)</title><rect x="419.7" y="173" width="0.5" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="422.72" y="183.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init (63 samples, 0.81%)</title><rect x="630.2" y="109" width="14.3" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="633.16" y="119.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_M_construct (9 samples, 0.12%)</title><rect x="1734.6" y="157" width="2.0" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1737.60" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::locale (5 samples, 0.06%)</title><rect x="11.8" y="205" width="1.2" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="14.82" y="215.5" ></text>
+</g>
+<g >
+<title>std::vector::clear (5 samples, 0.06%)</title><rect x="1788.6" y="237" width="1.2" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="1791.63" y="247.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale@plt (4 samples, 0.05%)</title><rect x="643.6" y="93" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="646.61" y="103.5" ></text>
+</g>
+<g >
+<title>std::__try_use_facet (32 samples, 0.41%)</title><rect x="1413.1" y="141" width="7.3" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="1416.12" y="151.5" ></text>
+</g>
+<g >
+<title>std::basic_streambuf::basic_streambuf (24 samples, 0.31%)</title><rect x="401.7" y="157" width="5.5" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="404.70" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::operator== (5 samples, 0.06%)</title><rect x="1453.2" y="173" width="1.2" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="1456.24" y="183.5" ></text>
+</g>
+<g >
+<title>_int_free_merge_chunk (2 samples, 0.03%)</title><rect x="1666.2" y="173" width="0.5" height="15.0" fill="rgb(236,153,34)" rx="2" ry="2" />
+<text  x="1669.20" y="183.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (47 samples, 0.60%)</title><rect x="845.4" y="141" width="10.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="848.39" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::started_object (2 samples, 0.03%)</title><rect x="1715.9" y="109" width="0.5" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1718.90" y="119.5" ></text>
+</g>
+<g >
+<title>std::basic_ispanstream::basic_ispanstream (267 samples, 3.42%)</title><rect x="346.8" y="189" width="60.8" height="15.0" fill="rgb(225,146,23)" rx="2" ry="2" />
+<text  x="349.76" y="199.5" >std::b..</text>
+</g>
+<g >
+<title>_mm_movemask_epi8 (8 samples, 0.10%)</title><rect x="517.1" y="125" width="1.8" height="15.0" fill="rgb(235,136,33)" rx="2" ry="2" />
+<text  x="520.07" y="135.5" ></text>
+</g>
+<g >
+<title>std::min (2 samples, 0.03%)</title><rect x="306.6" y="173" width="0.5" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="309.63" y="183.5" ></text>
+</g>
+<g >
+<title>__freelocale (2 samples, 0.03%)</title><rect x="529.4" y="157" width="0.4" height="15.0" fill="rgb(242,135,41)" rx="2" ry="2" />
+<text  x="532.39" y="167.5" ></text>
+</g>
+<g >
+<title>strlen@plt (4 samples, 0.05%)</title><rect x="260.8" y="173" width="0.9" height="15.0" fill="rgb(231,140,29)" rx="2" ry="2" />
+<text  x="263.80" y="183.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale@plt (2 samples, 0.03%)</title><rect x="419.7" y="141" width="0.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="422.72" y="151.5" ></text>
+</g>
+<g >
+<title>std::ostream::put (2 samples, 0.03%)</title><rect x="27.6" y="237" width="0.4" height="15.0" fill="rgb(234,146,31)" rx="2" ry="2" />
+<text  x="30.56" y="247.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry (6 samples, 0.08%)</title><rect x="26.2" y="237" width="1.4" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="29.19" y="247.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value::start_or_resume_object (12 samples, 0.15%)</title><rect x="1713.6" y="173" width="2.8" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1716.62" y="183.5" ></text>
+</g>
+<g >
+<title>uselocale@plt (6 samples, 0.08%)</title><rect x="543.7" y="157" width="1.4" height="15.0" fill="rgb(231,132,29)" rx="2" ry="2" />
+<text  x="546.75" y="167.5" ></text>
+</g>
+<g >
+<title>__mpn_add_1 (13 samples, 0.17%)</title><rect x="225.2" y="157" width="3.0" height="15.0" fill="rgb(228,151,26)" rx="2" ry="2" />
+<text  x="228.23" y="167.5" ></text>
+</g>
+<g >
+<title>std::ostream::put (483 samples, 6.19%)</title><rect x="1457.6" y="173" width="110.1" height="15.0" fill="rgb(234,146,31)" rx="2" ry="2" />
+<text  x="1460.58" y="183.5" >std::ostream:..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::started_root_object (2 samples, 0.03%)</title><rect x="1591.6" y="125" width="0.5" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1594.64" y="135.5" ></text>
+</g>
+<g >
+<title>std::locale::~locale (2 samples, 0.03%)</title><rect x="712.9" y="141" width="0.5" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="715.93" y="151.5" ></text>
+</g>
+<g >
+<title>memset (3 samples, 0.04%)</title><rect x="1658.7" y="173" width="0.7" height="15.0" fill="rgb(237,144,35)" rx="2" ry="2" />
+<text  x="1661.67" y="183.5" ></text>
+</g>
+<g >
+<title>std::equal_to::operator() (92 samples, 1.18%)</title><rect x="1752.8" y="141" width="21.0" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="1755.84" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (4 samples, 0.05%)</title><rect x="1407.2" y="157" width="0.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1410.19" y="167.5" ></text>
+</g>
+<g >
+<title>__errno_location@plt (4 samples, 0.05%)</title><rect x="528.5" y="157" width="0.9" height="15.0" fill="rgb(231,138,29)" rx="2" ry="2" />
+<text  x="531.47" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::advance_scalar (9 samples, 0.12%)</title><rect x="1674.6" y="141" width="2.1" height="15.0" fill="rgb(238,156,36)" rx="2" ry="2" />
+<text  x="1677.63" y="151.5" ></text>
+</g>
+<g >
+<title>_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC4EvQ26is_default_constructible_vIT1_E (2 samples, 0.03%)</title><rect x="545.1" y="173" width="0.5" height="15.0" fill="rgb(230,160,28)" rx="2" ry="2" />
+<text  x="548.12" y="183.5" ></text>
+</g>
+<g >
+<title>std::istream::get@plt (15 samples, 0.19%)</title><rect x="1012.3" y="141" width="3.4" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1015.29" y="151.5" ></text>
+</g>
+<g >
+<title>std::locale::locale@plt (3 samples, 0.04%)</title><rect x="406.5" y="141" width="0.7" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="409.49" y="151.5" ></text>
+</g>
+<g >
+<title>std::chrono::operator+ (2 samples, 0.03%)</title><rect x="1381.7" y="157" width="0.4" height="15.0" fill="rgb(243,146,42)" rx="2" ry="2" />
+<text  x="1384.65" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id (7 samples, 0.09%)</title><rect x="588.7" y="125" width="1.6" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="591.67" y="135.5" ></text>
+</g>
+<g >
+<title>std::istream::sentry::sentry@plt (7 samples, 0.09%)</title><rect x="1441.4" y="157" width="1.6" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1444.39" y="167.5" ></text>
+</g>
+<g >
+<title>std::chrono::__duration_cast_impl::__cast (2 samples, 0.03%)</title><rect x="1381.2" y="93" width="0.5" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1384.20" y="103.5" ></text>
+</g>
+<g >
+<title>__strspn_sse42 (94 samples, 1.20%)</title><rect x="497.5" y="141" width="21.4" height="15.0" fill="rgb(242,132,41)" rx="2" ry="2" />
+<text  x="500.47" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (2 samples, 0.03%)</title><rect x="1670.8" y="93" width="0.4" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1673.76" y="103.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (9 samples, 0.12%)</title><rect x="1674.6" y="109" width="2.1" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1677.63" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::peek_scalar (3 samples, 0.04%)</title><rect x="1676.7" y="141" width="0.7" height="15.0" fill="rgb(238,156,36)" rx="2" ry="2" />
+<text  x="1679.68" y="151.5" ></text>
+</g>
+<g >
+<title>std::basic_ios::_M_cache_locale (63 samples, 0.81%)</title><rect x="615.1" y="109" width="14.4" height="15.0" fill="rgb(242,146,41)" rx="2" ry="2" />
+<text  x="618.11" y="119.5" ></text>
+</g>
+<g >
+<title>std::locale::operator=@plt (5 samples, 0.06%)</title><rect x="396.0" y="125" width="1.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="399.00" y="135.5" ></text>
+</g>
+<g >
+<title>std::istream::peek@plt (21 samples, 0.27%)</title><rect x="1070.4" y="141" width="4.8" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1073.43" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::descend_to (2 samples, 0.03%)</title><rect x="1707.7" y="157" width="0.4" height="15.0" fill="rgb(238,156,37)" rx="2" ry="2" />
+<text  x="1710.69" y="167.5" ></text>
+</g>
+<g >
+<title>std::chrono::year_month_day::ok (41 samples, 0.53%)</title><rect x="1386.7" y="173" width="9.3" height="15.0" fill="rgb(234,146,32)" rx="2" ry="2" />
+<text  x="1389.67" y="183.5" ></text>
+</g>
+<g >
+<title>std::__cxx11::basic_string::_M_data (3 samples, 0.04%)</title><rect x="691.3" y="125" width="0.6" height="15.0" fill="rgb(235,146,33)" rx="2" ry="2" />
+<text  x="694.27" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::operator() (73 samples, 0.94%)</title><rect x="11.8" y="253" width="16.7" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="14.82" y="263.5" ></text>
+</g>
+<g >
+<title>[truncated stack] (403 samples, 5.16%)</title><rect x="10.0" y="269" width="91.9" height="15.0" fill="rgb(238,172,37)" rx="2" ry="2" />
+<text  x="13.00" y="279.5" >[truncated..</text>
+</g>
+<g >
+<title>__memmove_avx_unaligned_erms (14 samples, 0.18%)</title><rect x="178.7" y="157" width="3.2" height="15.0" fill="rgb(231,151,28)" rx="2" ry="2" />
+<text  x="181.72" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::operator= (4 samples, 0.05%)</title><rect x="681.5" y="93" width="0.9" height="15.0" fill="rgb(246,146,45)" rx="2" ry="2" />
+<text  x="684.46" y="103.5" ></text>
+</g>
+<g >
+<title>std::ios_base::_M_init (2 samples, 0.03%)</title><rect x="28.5" y="253" width="0.4" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="31.47" y="263.5" ></text>
+</g>
+<g >
+<title>std::ostream::put@plt (26 samples, 0.33%)</title><rect x="1567.7" y="173" width="5.9" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1570.70" y="183.5" ></text>
+</g>
+<g >
+<title>std::ostream::sentry::sentry@plt (53 samples, 0.68%)</title><rect x="1555.6" y="157" width="12.1" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1558.62" y="167.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::has_next_element (8 samples, 0.10%)</title><rect x="1707.2" y="173" width="1.9" height="15.0" fill="rgb(241,156,39)" rx="2" ry="2" />
+<text  x="1710.24" y="183.5" ></text>
+</g>
+<g >
+<title>std::chrono::duration_cast (2 samples, 0.03%)</title><rect x="1381.2" y="109" width="0.5" height="15.0" fill="rgb(238,146,36)" rx="2" ry="2" />
+<text  x="1384.20" y="119.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::token_iterator::return_current_and_advance (15 samples, 0.19%)</title><rect x="1726.6" y="77" width="3.4" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1729.62" y="87.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::value_iterator::start_array (3 samples, 0.04%)</title><rect x="1670.8" y="141" width="0.6" height="15.0" fill="rgb(239,156,37)" rx="2" ry="2" />
+<text  x="1673.76" y="151.5" ></text>
+</g>
+<g >
+<title>simdjson::haswell::dom_parser_implementation::stage1 (219 samples, 2.81%)</title><rect x="1597.6" y="189" width="49.9" height="15.0" fill="rgb(232,156,29)" rx="2" ry="2" />
+<text  x="1600.57" y="199.5" >simd..</text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::json_iterator::return_current_and_advance (8 samples, 0.10%)</title><rect x="1722.3" y="93" width="1.8" height="15.0" fill="rgb(251,156,51)" rx="2" ry="2" />
+<text  x="1725.28" y="103.5" ></text>
+</g>
+<g >
+<title>[unknown] (730 samples, 9.35%)</title><rect x="102.1" y="205" width="166.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="105.11" y="215.5" >[unknown]</text>
+</g>
+<g >
+<title>std::istream::peek@plt (33 samples, 0.42%)</title><rect x="1348.8" y="125" width="7.5" height="15.0" fill="rgb(231,146,29)" rx="2" ry="2" />
+<text  x="1351.82" y="135.5" ></text>
+</g>
+<g >
+<title>std::chrono::__detail::_Parser::_S_read_chr (14 samples, 0.18%)</title><rect x="16.2" y="221" width="3.1" height="15.0" fill="rgb(240,146,38)" rx="2" ry="2" />
+<text  x="19.16" y="231.5" ></text>
+</g>
+<g >
+<title>std::chrono::floor (93 samples, 1.19%)</title><rect x="1360.4" y="157" width="21.3" height="15.0" fill="rgb(244,146,43)" rx="2" ry="2" />
+<text  x="1363.45" y="167.5" ></text>
+</g>
+<g >
+<title>std::pmr::memory_resource::~memory_resource (2 samples, 0.03%)</title><rect x="542.2" y="157" width="0.4" height="15.0" fill="rgb(249,146,48)" rx="2" ry="2" />
+<text  x="545.15" y="167.5" ></text>
+</g>
+<g >
+<title>operator new[] (3 samples, 0.04%)</title><rect x="11.1" y="253" width="0.7" height="15.0" fill="rgb(238,195,37)" rx="2" ry="2" />
+<text  x="14.14" y="263.5" ></text>
+</g>
+<g >
+<title>simdjson::fallback::ondemand::object::find_field_unordered (73 samples, 0.94%)</title><rect x="1716.4" y="141" width="16.6" height="15.0" fill="rgb(248,156,47)" rx="2" ry="2" />
+<text  x="1719.36" y="151.5" ></text>
+</g>
+<g >
+<title>std::unique_ptr::operator-&gt; (2 samples, 0.03%)</title><rect x="1705.2" y="93" width="0.4" height="15.0" fill="rgb(246,146,45)" rx="2" ry="2" />
+<text  x="1708.18" y="103.5" ></text>
+</g>
+<g >
+<title>std::vector::size (2 samples, 0.03%)</title><rect x="1788.2" y="205" width="0.4" height="15.0" fill="rgb(245,146,44)" rx="2" ry="2" />
+<text  x="1791.18" y="215.5" ></text>
+</g>
+<g >
+<title>operator new (28 samples, 0.36%)</title><rect x="1659.4" y="157" width="6.3" height="15.0" fill="rgb(235,195,33)" rx="2" ry="2" />
+<text  x="1662.36" y="167.5" ></text>
+</g>
+<g >
+<title>std::locale::id::_M_id (9 samples, 0.12%)</title><rect x="376.2" y="125" width="2.0" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="379.17" y="135.5" ></text>
+</g>
+<g >
+<title>std::ios_base::~ios_base (37 samples, 0.47%)</title><rect x="407.6" y="157" width="8.5" height="15.0" fill="rgb(247,146,46)" rx="2" ry="2" />
+<text  x="410.63" y="167.5" ></text>
+</g>
+</g>
+</svg>

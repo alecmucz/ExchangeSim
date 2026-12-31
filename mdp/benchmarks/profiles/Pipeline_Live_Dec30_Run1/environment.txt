@@ -1,0 +1,10 @@
+Live pipeline capture, 2026-12-30 23:29-23:33 ET
+Image: sha256:9f8cc3b838e0ac864d4a3718b202ef7f25b1a310037f47df0961bde5946e57f4 created 2026-12-29T20:21:15.419846721Z
+Build: Dockerfile, RelWithDebInfo, -fno-omit-frame-pointer. Database image: timescale/timescaledb:2.31.0-pg18
+Subscriptions: BTC-USD, ETH-USD
+On-CPU window: 180 s, 1,714 trades in 568 messages (BTC 1,499, ETH 215)
+Off-CPU window: 60 s, 172 transactions, 475 inserts
+Capture times (Unix ns):
+  on-CPU   1798691351636005185 to 1798691532155965843
+  off-CPU  1798691532179244508 to 1798691593183667307
+Captured with capture.sh. Flame graph commands and stage grouping are in ../commands.txt

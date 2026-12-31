@@ -1,0 +1,15 @@
+# started on Wed Dec 30 23:16:48 2026
+
+
+ Performance counter stats for 'taskset -c 4 build/profiling/benchmarks/mdp_benchmarks --benchmark_filter=^ParserDecode_MarketTrades$ --benchmark_min_time=5s' (3 runs):
+
+           7808.22 msec task-clock                                                              ( +-  0.22% )
+           7808.19 msec cpu-clock                                                               ( +-  0.22% )
+                66      context-switches                                                        ( +-  4.40% )
+                 1      cpu-migrations                                                        
+              1092      page-faults                                                             ( +-  0.13% )
+              1092      minor-faults                                                            ( +-  0.13% )
+                 0      major-faults                                                          
+
+       7.809445457 +- 0.016778990 seconds time elapsed  ( +-  0.21% )
+
