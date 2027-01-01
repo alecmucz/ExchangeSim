@@ -1,125 +1,118 @@
 # ExchangeSim
 
-ExchangeSim is an exchange simulator built around a live market data pipeline. The end goal is a paper-trading venue for crypto and equities.
+ExchangeSim is a paper trading application in development for cryptocurrency and equities. I started this project out of an interest in system design and high-performance applications, with financial markets as a natural fit to explore both.
 
-Right now it ingests Coinbase spot trades. A Python loader pulls instrument definitions from Coinbase's products API, and a C++26 feed handler streams trades over WebSocket, converts prices and sizes to fixed-point integers and writes them to TimescaleDB.
+Development is currently focused on the market data platform, which uses a C++26 feed handler to stream and normalize live trade data from Coinbase and persist it in TimescaleDB.
 
 ## Architecture
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
-flowchart TB
-    trader["<b>Trader</b><br/>[Person]<br/>Funds a simulated account, places<br/>paper trades, tracks a portfolio"]
-    coinbase["<b>Coinbase Advanced Trade</b><br/>[External System]<br/>WebSocket trade feed, REST products API"]
+### Current Implementation
 
-    subgraph es["ExchangeSim [Software System]"]
-        web["<b>Web App</b><br/>[Container: React, TypeScript]<br/>Accounts, orders and portfolio"]
-        api["<b>API Application</b><br/>[Container: Java, Spring Boot]<br/>Order intake, paper fills at the<br/>latest price, ledger postings"]
-        engine["<b>Matching Engine</b><br/>[Container: C++]<br/>In-memory order book"]
-        loader["<b>Secmaster Loader</b><br/>[Container: Python, runs once]<br/>Turns subscriptions into instruments<br/>with price and size scales"]
-        fh["<b>Feed Handler</b><br/>[Container: C++26]<br/>Decodes trades to fixed-point,<br/>writes each frame in one transaction"]
-        ledger[("<b>Ledger DB</b><br/>[PostgreSQL]<br/>Accounts, orders, fills, positions")]
-        mdb[("<b>Market Data DB</b><br/>[PostgreSQL + TimescaleDB]<br/>Subscriptions, instruments,<br/>trades hypertable")]
-    end
+The feed handler separates venue-specific data sources from data sinks through a reusable `MarketFeed` abstraction. A temporary Python security master loader resolves instruments before ingestion begins.
 
-    trader -. "Uses [HTTPS]" .-> web
-    web -. "API calls [JSON/HTTPS]" .-> api
-    api -. "Submits orders" .-> engine
-    api -. "Reads and writes [JDBC]" .-> ledger
-    api -. "Reads latest prices [JDBC]" .-> mdb
-    coinbase -- "Product metadata [HTTPS]" --> loader
-    coinbase -- "Trades [WebSocket]" --> fh
-    loader -- "Reads subscriptions,<br/>writes instruments" --> mdb
-    fh -- "Reads instruments,<br/>writes trades" --> mdb
+![Current market data architecture](docs/imgs/mdp-current.png)
 
-    classDef person fill:#6fa8f7,stroke:#1f4e9c,color:#000
-    classDef built fill:#cdd3da,stroke:#333,color:#000
-    classDef builtdb fill:#cfe0f7,stroke:#333,color:#000
-    classDef planned fill:#f2f2f2,stroke:#888,stroke-dasharray:5 5,color:#555
-    classDef external fill:#8a9099,stroke:#333,color:#000
-    class trader person
-    class loader,fh built
-    class mdb builtdb
-    class web,api,engine,ledger planned
-    class coinbase external
-    style es fill:#ffffff,stroke:#555,stroke-dasharray:6 4
-```
+## Project Status
 
-Dashed boxes are planned.
-
-| Directory | Contents | Status |
+| Component | Description | Status |
 |---|---|---|
-| [`mdp/`](mdp/README.md) | Market data platform: C++ feed handler, Python loader | Working for Coinbase trades |
-| `schemas/postgres/` | Database init SQL | Market data done, ledger empty |
-| `backend/` | Spring Boot API | Skeleton |
-| `frontend/`, `engine/` | Web app, matching engine | Not started |
+| [Market Data Platform](mdp/) | Live market data ingestion, normalization, and persistence | Coinbase Support |
+| [Database Schemas](schemas/postgres/) | PostgreSQL and TimescaleDB schemas | Market Data Schemas |
+| [Backend](backend/) | Java / Spring Boot application | Initial scaffolding (Planned) |
+| Frontend | Paper trading interface | Initial scaffolding (Planned) |
+| Trading Engine | Order Book Management + Trade Execution | Initial scaffolding (Planned) |
 
-## Run it
+## Performance & Testing
 
-You need Docker with Compose.
+Unit tests are implemented using GoogleTest. Google Benchmark was used to establish a performance baseline for the market data platform before introducing the tickerplant and asynchronous event publication.
 
-```sh
-cp .env.example .env   # set POSTGRES_USER and POSTGRES_PASS
-docker compose up -d --wait db
+| Benchmark | Result |
+|---|---|
+| Parser replay throughput | ~1.27 million trades/s |
+| Live ingestion | 118,684 trades over 3h 19m |
+| Receive-to-commit latency (p50) | 1.61 ms |
+| Receive-to-commit latency (p99) | 4.27 ms |
+
+Database persistence accounted for approximately 99% of mean receive-to-commit latency, motivating the separation of ingestion and persistence in the next phase of development.
+
+Replay benchmarks exclude network and database I/O. For benchmark methodology, profiling results, and environment details, see the [Benchmark Report](mdp/benchmarks/README.md).
+
+## Getting Started
+
+The current implementation can be run locally using Docker Compose.
+
+### Setup
+
+Clone the repository and configure `POSTGRES_USER` and `POSTGRES_PASS` in `.env`.
+
+```bash
+git clone https://github.com/alecmucz/ExchangeSim.git
+cd ExchangeSim
+cp .env.example .env
 ```
 
-Subscribe to a few pairs, then start ingestion. The loader resolves the pairs against Coinbase and exits, and the feed handler starts after it.
+Start the database and configure market data subscriptions:
 
-```sh
+```bash
+docker compose up -d --wait db
+
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d exchangesim_marketdata' <<'SQL'
-INSERT INTO subscriptions (venue, base_asset) VALUES ('coinbase', 'BTC'), ('coinbase', 'ETH')
+INSERT INTO subscriptions (venue, base_asset)
+VALUES ('coinbase', 'BTC'), ('coinbase', 'ETH')
 ON CONFLICT DO NOTHING;
 SQL
+```
 
+Build and start the market data platform:
+
+```bash
 docker compose up -d --build
 ```
 
-If no pair resolved, the feed handler exits and `docker compose logs secmaster-loader` says why.
+### View Market Data
 
-Check what's landing:
+Query the latest BTC-USD and ETH-USD trades stored in TimescaleDB:
 
-```sh
-docker compose exec db sh -c \
-  'psql -U "$POSTGRES_USER" -d exchangesim_marketdata \
-    -c "SELECT * FROM trades_decimal ORDER BY time DESC LIMIT 10;"'
+```bash
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d exchangesim_marketdata' <<'SQL'
+(SELECT * FROM trades_decimal WHERE symbol = 'BTC-USD' ORDER BY time DESC LIMIT 5)
+UNION ALL
+(SELECT * FROM trades_decimal WHERE symbol = 'ETH-USD' ORDER BY time DESC LIMIT 5)
+ORDER BY time DESC;
+SQL
 ```
 
-A sample from my run, picked to show both sides:
+Example output from a live ingestion run on January 1, 2027 (UTC):
 
-```console
-exchangesim_marketdata=# SELECT * FROM trades_decimal WHERE time <= '2026-12-16 01:18:10.6+00' ORDER BY time DESC LIMIT 10;
+```text
              time              | symbol  |  trade_id  |  price   |    size    | side
 -------------------------------+---------+------------+----------+------------+------
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243929 | 44455.68 | 0.00022696 | buy
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243927 | 44455.06 |   0.000958 | buy
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243928 | 44455.06 | 0.00022696 | buy
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243926 | 44455.06 | 0.00003888 | buy
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243930 | 44455.95 | 0.00022696 | buy
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243931 | 44456.57 | 0.00022696 | buy
- 2026-12-16 01:18:10.585282+00 | BTC-USD | 1188243932 | 44457.08 | 0.00018696 | buy
- 2026-12-16 01:18:10.507895+00 | BTC-USD | 1188243925 | 44455.05 | 0.00000004 | sell
- 2026-12-16 01:18:10.500828+00 | BTC-USD | 1188243924 | 44455.05 | 0.00000004 | sell
- 2026-12-16 01:18:10.499261+00 | BTC-USD | 1188243923 | 44455.05 |  0.0000003 | sell
+ 2027-01-01 03:03:08.430715+00 | BTC-USD | 1208363979 | 49315.15 | 0.00020477 | buy
+ 2027-01-01 03:03:08.430715+00 | BTC-USD | 1208363980 | 49315.15 | 0.00178208 | buy
+ 2027-01-01 03:03:08.177436+00 | BTC-USD | 1208363978 | 49315.15 | 0.00403916 | buy
+ 2027-01-01 03:03:08.177436+00 | BTC-USD | 1208363976 | 49315.15 | 0.00309128 | buy
+ 2027-01-01 03:03:08.177436+00 | BTC-USD | 1208363977 | 49315.15 |  0.0031438 | buy
+ 2027-01-01 03:03:05.045495+00 | ETH-USD |  867097794 |  1594.17 | 0.44945806 | sell
+ 2027-01-01 03:03:05.035194+00 | ETH-USD |  867097793 |  1594.34 |       0.47 | sell
+ 2027-01-01 03:03:05.032886+00 | ETH-USD |  867097791 |  1594.36 | 0.00125443 | sell
+ 2027-01-01 03:03:05.032886+00 | ETH-USD |  867097792 |  1594.36 | 1.47906027 | sell
+ 2027-01-01 03:03:03.520412+00 | ETH-USD |  867097790 |  1594.36 |   0.134976 | sell
 (10 rows)
 ```
 
-The feed handler only reads instruments at startup, so after adding a subscription:
-
-```sh
-docker compose run --rm secmaster-loader
-docker compose restart feedhandler
-```
-
-## Status
-
-- About 995k BTC-USD and ETC-USD trades stored on my homelab VM between December 9 and 16, 2026, across at least 8 feed handler runs. No duplicates.
-- Receive to commit: p50 1.612 ms, p99 4.270 ms over 41,267 batches. See the [benchmark README](mdp/benchmarks/README.md).
-- The loader and the C++ feed handler have unit tests. There's no CI yet.
+For additional configuration, build instructions, and implementation details, see the [Market Data Platform documentation](mdp/README.md).
 
 ## Roadmap
 
-- Parser and replay tests, with CI on GitHub Actions
-- `MarketFeed`, a template that runs any venue's feed (in progress)
-- A tickerplant that takes trades from every feed handler and writes them in batches
-- Databento US equities as a second venue
-- Gap detection and backfill, Grafana dashboards, a 7-day unattended run
+- Asynchronous market data publication and sequencing using Aeron IPC and SBE.
+- Independent database persistence with batched writes and market data replay.
+- Spring Boot backend and React-based market data console.
+- Additional market data venues, beginning with Databento for equities.
+- Simulated accounts, order management, and trade execution.
+- Automated testing, CI/CD, deployment, and system observability.
+
+### Target Architecture
+
+The next phase of development focuses on decoupling market data ingestion from persistence. A tickerplant will sequence events from multiple venues and publish a shared event stream over Aeron IPC, allowing downstream services to consume market data independently.
+
+![Target market data architecture](docs/imgs/mdp-target.png)
