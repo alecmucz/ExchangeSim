@@ -113,8 +113,8 @@ docker compose restart feedhandler
 ## Status
 
 - About 995k BTC-USD and ETC-USD trades stored on my homelab VM between December 9 and 16, 2026, across at least 8 feed handler runs. No duplicates.
-- Decode to commit: p50 1.6 ms, p99 4.1 ms over 229k frames. See [mdp/README.md](mdp/README.md#performance) for what that covers.
-- The loader has unit tests. The C++ side has none yet, and there's no CI.
+- Receive to commit: p50 1.612 ms, p99 4.270 ms over 41,267 batches. See the [benchmark README](mdp/benchmarks/README.md).
+- The loader and the C++ feed handler have unit tests. There's no CI yet.
 
 ## Roadmap
 

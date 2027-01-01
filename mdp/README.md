@@ -85,21 +85,7 @@ Statements time out after 5 seconds (`statement_timeout`, enforced by the server
 
 ## Performance
 
-Measured from completion of frame decoding to the database commit returning, including formatting and printing every trade to stdout. The sample is 229,217 frames from 8 runs between December 10 and 16, 2026, on a December 9 build (before the `Feed` refactor), with live BTC-USD and ETC-USD. The host is a KVM guest with 24 vCPUs and 31 GiB of RAM (i7-13700K, Ubuntu 26.04).
-
-| Frames | Count | p50 | p90 | p99 |
-|---|---|---|---|---|
-| All | 229,217 | 1,601 µs | 2,387 µs | 4,116 µs |
-| One trade | 110,513 | 1,441 µs | 1,857 µs | 2,261 µs |
-| More than one trade | 118,704 | 1,812 µs | 2,795 µs | 4,932 µs |
-
-Each run opens with a snapshot frame of about 100 trades that takes 13–20 ms; those are in the last row. Decoding alone is about 10–13 µs per frame (bpftrace).
-
-I haven't separated the stdout time from the database time yet. Once the tickerplant lands I'll re-measure to the same commit point.
-
-![On-CPU flamegraph of the feed handler and Postgres during ingest](../docs/img/coinbase-data-injest-bpftrace.svg)
-
-On-CPU flamegraph of the feed handler and Postgres during ingest. It shows CPU work only, not time spent waiting on the database.
+See the [benchmark README](benchmarks/README.md) for parser, replay and live ingestion results.
 
 ## Build and test
 
@@ -127,11 +113,9 @@ pytest
 ## Limitations
 
 - **No reconnect:** a connection error kills the process and Compose restarts it. A silent stall isn't detected.
-- **No gap detection:** `sequence_num` is parsed but never checked.
+- **No gap recovery:** sequence gaps are counted and reported when the feed closes, but missed trades aren't backfilled.
 - **Writes block reads:** the transaction runs on the thread that reads the WebSocket.
 - **Silent drops:** trades for unknown products, or with too many decimals, are skipped without a log line.
-- **Noisy stdout:** every trade is printed.
-- **No C++ tests yet.**
 
 ## Stage 2 target
 
