@@ -1,170 +1,206 @@
 # Market Data Platform
 
-Two processes make up the market data platform.
+The market data platform (MDP) serves as the foundation of ExchangeSim, responsible for ingesting, normalizing, and persisting market data from external venues.
 
-The **secmaster loader** (Python, `secmaster/`) turns subscriptions into instruments. For each enabled subscription that doesn't have an instrument yet, it looks the pair up in Coinbase's products API and stores its price and size scales. Pairs that Coinbase doesn't list as tradable spot products stay pending. It's safe to re-run, and it exits when it's done.
+The current implementation uses a C++26 feed handler built around a reusable source/sink architecture, supporting live Coinbase spot trades while allowing additional data sources and sinks to be integrated independently in the future.
 
-The **feed handler** (C++26, `apps/`, `venue/`, `feedhandler/`) loads the instruments once at startup, connects to Coinbase over a TLS WebSocket (Boost.Beast) and subscribes to `market_trades` and `heartbeats`. Each frame is decoded with simdjson and written in one transaction: `BEGIN`, an `INSERT` per trade, `COMMIT`.
+## Architecture
 
-One frame in the feed handler's log (December 9 build; current master prints a shorter format):
+The current implementation consists of two processes: a temporary security master loader responsible for instrument initialization, and a feed handler responsible for continuous market data ingestion.
 
-```text
-seq=502 ts_sent=2026-12-16 01:18:09.803478516 trades=1
-  BTC-USD 1188243922 2026-12-16 01:18:09.701221000 44455.050 0.000568110
-  latency_us=1321 trades=1
-```
+![Current market data architecture](../docs/imgs/mdp-current.png)
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
-flowchart LR
-    cbrest["<b>Coinbase REST</b><br/>[External System]<br/>products API"]
-    cbws["<b>Coinbase WebSocket</b><br/>[External System]<br/>market_trades, heartbeats"]
+### Components
 
-    subgraph loaderc["Secmaster Loader [Container: Python, runs once]"]
-        resolver["<b>Coinbase resolver</b><br/>[Component]<br/>fetch product, derive scales"]
-    end
-
-    subgraph fhc["Feed Handler [Container: C++26 process, single thread]"]
-        subgraph feed["coinbase::Feed"]
-            ws["<b>WebSocketConn</b><br/>[Component]<br/>TCP, TLS, WebSocket<br/>on Boost.Beast"]
-            parser["<b>Parser</b><br/>[Component]<br/>simdjson decode, fixed-point,<br/>aggressor side, ts_recv"]
-        end
-        writer["<b>Trade writer</b><br/>[Component: main loop]<br/>BEGIN, INSERT per trade<br/>ON CONFLICT DO NOTHING, COMMIT"]
-    end
-
-    db[("<b>exchangesim_marketdata</b><br/>[TimescaleDB]<br/>instruments, trades")]
-
-    cbrest --> resolver
-    resolver -- "instruments" --> db
-    db -- "instrument map,<br/>at startup" --> parser
-    cbws -- "JSON frames" --> ws
-    ws --> parser
-    parser -- "trades" --> writer
-    writer -- "one transaction<br/>per frame" --> db
-
-    classDef comp fill:#dde8f7,stroke:#333,color:#000
-    classDef external fill:#eeeeee,stroke:#999,stroke-dasharray:5 5,color:#333
-    classDef store fill:#ffffff,stroke:#333,color:#000
-    class resolver,ws,parser,writer comp
-    class cbws,cbrest external
-    class db store
-    style loaderc fill:#ffffff,stroke:#333
-    style fhc fill:#ffffff,stroke:#333
-    style feed fill:#f7f9fc,stroke:#777,stroke-dasharray:4 3
-```
-
-`tickerplant/` is a stub for [Stage 2](#stage-2-target).
+| Component | Responsibility |
+|---|---|
+| `MarketFeed` | Generic ingestion pipeline that composes a source and sink, coordinating their lifecycles and the ingestion loop. |
+| `MarketDataSource` | C++ concept defining the contract for venue-specific market data sources. |
+| `MarketDataSink` | C++ concept defining the contract for consuming normalized market data. |
+| Coinbase Feed | Implements the source contract, handling WebSocket connectivity and venue-specific data normalization. |
+| `TradeWriter` | Implements the sink contract, persisting normalized trades to TimescaleDB using prepared SQL statements and transactions. |
+| `DebugSink` | Implements the sink contract for inspecting normalized market data without database persistence. |
+| TimescaleDB | Stores the instrument catalog, market data subscriptions, and historical trades. |
+| Security Master Loader | Resolves configured subscriptions into instrument records and associated metadata. |
 
 ## Design
 
-### Fixed-point prices and sizes
+### Source/Sink Abstraction
 
-Integers keep prices exact: a binary double can't represent values like 0.01 exactly, and comparisons and sums drift.
+`MarketFeed` is implemented as a class template constrained by the `MarketDataSource` and `MarketDataSink` concepts. Source and sink implementations can be composed at compile time, keeping venue-specific logic and persistence logic separate from the ingestion pipeline.
 
-Prices and sizes are integers with a per-instrument scale: a stored value `v` means `v × 10^-scale`. The scale is the number of decimals in Coinbase's increment plus one spare digit, so BTC-USD's `0.01` tick gives a price scale of 3.
+### Instrument Management
 
-Parsing never touches floating point. Drop the dot, pad zeros up to the scale, parse the digits: `"97000.5"` at scale 3 becomes `97000500`. A value with too many decimals is skipped, not rounded. The `trades_decimal` view converts back to decimals for reading.
+The security master loader resolves configured subscriptions against the venue's instrument catalog and stores the corresponding instrument metadata in PostgreSQL. The feed handler loads this metadata at startup. Python implementation is temporary and will be reimplemented within the java backend.
 
-### Trade side
+### Data Normalization
 
-Coinbase's `market_trades` reports the maker's side. The parser flips it and stores the aggressor's side (the order that took liquidity), so a trade's side means the same thing whichever venue it came from.
+Prices and quantities are represented as fixed-point integers using per-instrument precision scales. Decimal values are parsed directly into integers without floating-point conversions.
 
-### Timestamps
+Trades are normalized into a common representation containing instrument identifiers, trade identifiers, prices, quantities, trade sides, and timestamps.
 
-Both timestamps are nanoseconds since the Unix epoch. `ts_event` is Coinbase's trade time. `ts_recv` is when the feed handler finished reading the frame, taken from the system clock after TLS and WebSocket decoding. It's an application timestamp, not a kernel or NIC one, and every trade in a frame shares it.
+Two timestamps are recorded:
 
-### Replay deduplication
+- `ts_event` — the trade timestamp provided by the venue.
+- `ts_recv` — the local timestamp recorded after receiving the WebSocket message.
 
-Coinbase replays recent trades every time you subscribe, so a restarted feed handler sees trades it already stored. That's why `trades` has a unique key on `(instrument_id, trade_id, ts_event)` and the insert uses `ON CONFLICT DO NOTHING`. Across at least 8 feed handler runs on my dev VM, the 994,821 stored trades have no duplicates. Trades missed while the feed handler was down are lost unless the snapshot happens to cover them.
+### Persistence
 
-### Timeouts and shutdown
+The current database sink uses prepared SQL statements and commits one transaction per non-empty trade batch.
 
-Statements time out after 5 seconds (`statement_timeout`, enforced by the server). The process then exits and Compose restarts it. That doesn't help with a silent network stall, and WebSocket reads have no timeout at all.
+Duplicate trades are handled through a database uniqueness constraint on `(instrument_id, trade_id, ts_event)`.
 
-`SIGINT` and `SIGTERM` request shutdown between frames. During normal operation, heartbeats usually allow the flag to be checked within about a second. Blocking I/O can delay shutdown.
+The `trades_decimal` database view exposes stored fixed-point prices and quantities in a human-readable decimal format.
 
-## Performance
+### Lifecycle and Sequence Tracking
 
-See the [benchmark README](benchmarks/README.md) for parser, replay and live ingestion results.
+The feed handler manages source and sink initialization, ingestion, and shutdown through a common lifecycle.
 
-## Build and test
+Coinbase message sequence numbers are tracked across trade and heartbeat channels to identify gaps and out-of-order messages. Sequence statistics are reported upon shutdown.
 
-The Docker image is the reference build (Ubuntu 26.04, GCC, vcpkg):
+## Testing & Performance
 
-```sh
-docker compose build feedhandler
+### Unit Testing
+
+Unit tests are implemented using GoogleTest, covering:
+
+- Source and sink lifecycle management.
+- Trade batch processing and submission.
+- Connection, ingestion, and persistence failure handling.
+- Shutdown behavior.
+- Coinbase sequence tracking and gap detection.
+
+### Benchmarking
+
+Google Benchmark and live ingestion measurements were used to establish a performance baseline for the current implementation.
+
+| Benchmark | Result |
+|---|---|
+| Coinbase parser replay | ~1.27 million trades/s |
+| MarketFeed replay | ~1.27 million trades/s |
+| Sustained live ingestion | 118,684 trades over 3h 19m |
+| Receive-to-commit latency (p50) | 1.61 ms |
+| Receive-to-commit latency (p99) | 4.27 ms |
+
+Replay benchmarks isolate application processing from network and database I/O. Live latency measurements capture the time between receiving a WebSocket message and completing its database transaction.
+
+Profiling identified synchronous database persistence as the primary latency bottleneck, accounting for approximately 99% of mean receive-to-commit latency. These results motivate the transition toward asynchronous event publication and independent database persistence.
+
+For the complete benchmark methodology, results, profiling analysis, and test environment, see the [Benchmark Report](benchmarks/README.md).
+
+## Build & Run
+
+All commands below are executed from the repository root.
+
+### Docker Compose
+
+Docker provides the reference build environment using Ubuntu 26.04, GCC, CMake, and vcpkg.
+
+Follow the [repository setup instructions](../README.md#getting-started) to initialize the database and configure market data subscriptions.
+
+Build and start the feed handler and its dependencies:
+
+```bash
+docker compose up -d --build feedhandler
 ```
 
-Outside Docker you need a C++26 compiler, CMake 3.30+ and vcpkg with `VCPKG_ROOT` set:
+### Example Run
 
-```sh
+View the feed handler logs:
+
+```bash
+docker compose logs --no-color feedhandler
+```
+
+Output from a 30-second live ingestion run on January 1, 2027 (UTC):
+
+```text
+feedhandler-1  | loaded 2 instruments: BTC-USD=1 ETH-USD=3
+feedhandler-1  | TCP Handshake Established
+feedhandler-1  | SSL/TLS Handshake Established
+feedhandler-1  | WebSocket Handshake Established
+feedhandler-1  | Coinbase sequence: highest 118, 0 gaps (0 numbers skipped), 0 out of order
+feedhandler-1  | FeedHandler Shutdown
+```
+
+Database queries performed approximately 15 seconds apart during the same run showed the following trade counts since the start of the run:
+
+| Instrument | 03:02:52 UTC | 03:03:07 UTC |
+|---|---:|---:|
+| BTC-USD | 184 | 296 |
+| ETH-USD | 23 | 41 |
+
+Stop the feed handler:
+
+```bash
+docker compose stop feedhandler
+```
+
+### Security Master Loader
+
+The security master loader runs as a one-shot service before the feed handler starts.
+
+```bash
+docker compose logs --no-color secmaster-loader
+```
+
+Example output from instrument initialization on December 29, 2026:
+
+```text
+secmaster-loader-1  | 1 pending
+secmaster-loader-1  | loaded   coinbase ETH-USD  price_scale=3 size_scale=9
+secmaster-loader-1  | done: 1 loaded, 0 existed, 0 skipped
+```
+
+### Native Build
+
+Requirements:
+
+- A C++26-compatible compiler
+- CMake 3.30+
+- vcpkg, with `VCPKG_ROOT` configured
+
+Project dependencies are managed through the vcpkg manifest.
+
+```bash
 cmake -S mdp -B mdp/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build mdp/build
 ```
 
-Loader tests, against recorded Coinbase product responses:
+To run the feed handler outside Docker, configure `MARKETDATA_DSN` with the connection string for an initialized market data database.
 
-```sh
-cd mdp/secmaster
-pip install -e '.[test]'
-pytest
+```bash
+./mdp/build/apps/feedhandler_coinbase
 ```
 
-## Limitations
+### Running Unit Tests
 
-- **No reconnect:** a connection error kills the process and Compose restarts it. A silent stall isn't detected.
-- **No gap recovery:** sequence gaps are counted and reported when the feed closes, but missed trades aren't backfilled.
-- **Writes block reads:** the transaction runs on the thread that reads the WebSocket.
-- **Silent drops:** trades for unknown products, or with too many decimals, are skipped without a log line.
+Unit tests are enabled by default and registered with CTest.
 
-## Stage 2 target
-
-Not built. Each venue gets its own feed handler process, which sends trade batches to a tickerplant over a socket. The tickerplant sequences them, logs them, then fans them out to a batched TimescaleDB writer and the backend.
-
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
-flowchart LR
-    feeds["<b>Exchange feeds</b><br/>[External Systems]<br/>Coinbase, Databento"]
-
-    subgraph fhs["Feed Handlers [Containers: one C++ process per venue]"]
-        fha["<b>Coinbase feed handler</b><br/>MarketFeed&lt;coinbase::Feed&gt;<br/>connect, decode, normalize"]
-        fhb["<b>Databento feed handler</b><br/>MarketFeed&lt;databento::Feed&gt;<br/>connect, decode, normalize"]
-    end
-
-    subgraph tp["Tickerplant [Container: C++ process]"]
-        seq["<b>Sequencer loop</b><br/>[Component: single thread]<br/>timestamp + global seq"]
-        log["<b>Log writer</b><br/>[Component]<br/>append before publish"]
-        fan["<b>Fan-out publisher</b><br/>[Component]<br/>subscriber registry"]
-    end
-
-    tplog["<b>TP log</b><br/>[Append-only file]<br/>replay on restart, daily roll"]
-    tsw["<b>TimescaleDB writer</b><br/>[Subscriber]<br/>batched inserts"]
-    backend["<b>Spring Boot backend</b><br/>[Subscriber]<br/>last-price cache"]
-    db[("<b>exchangesim_marketdata</b><br/>[TimescaleDB]<br/>hypertables")]
-
-    feeds --> fha & fhb
-    fha -- "trade batches [socket]" --> seq
-    fhb -- "trade batches [socket]" --> seq
-    seq -- "1. append" --> log
-    log --> tplog
-    seq -- "2. publish" --> fan
-    fan --> tsw
-    fan --> backend
-    tsw --> db
-    backend -- "history [SQL]" --> db
-
-    classDef comp fill:#dde8f7,stroke:#888,stroke-dasharray:5 5,color:#000
-    classDef external fill:#eeeeee,stroke:#999,stroke-dasharray:5 5,color:#333
-    classDef logc fill:#fdf2c4,stroke:#888,stroke-dasharray:5 5,color:#000
-    classDef sub fill:#e3f1dc,stroke:#888,stroke-dasharray:5 5,color:#000
-    classDef store fill:#ffffff,stroke:#333,color:#000
-    class fha,fhb,seq,log,fan comp
-    class feeds external
-    class tplog logc
-    class tsw,backend sub
-    class db store
-    style fhs fill:#ffffff,stroke:#555,stroke-dasharray:6 4
-    style tp fill:#ffffff,stroke:#555,stroke-dasharray:6 4
+```bash
+ctest --test-dir mdp/build --output-on-failure
 ```
 
-Later: a Disruptor ring buffer inside the tickerplant and an in-memory C++ subscriber for recent data.
+For instructions on building and running benchmarks, see the [Benchmark Report](benchmarks/README.md).
+
+## Current Limitations
+
+- **Synchronous persistence:** Database transactions block the ingestion loop, preventing the feed handler from processing subsequent messages until the transaction completes.
+- **Connection recovery:** Automatic reconnection is not implemented within the feed handler. Docker Compose restarts the process following a failure.
+- **Gap recovery:** Sequence gaps are detected and reported, but missing market data is not automatically recovered.
+- **Network timeouts:** Blocking WebSocket reads can delay shutdown, and silent connection stalls are not currently detected.
+- **Instrument management:** Instrument metadata is loaded at startup. Changes to subscriptions require restarting the feed handler.
+
+## Next Steps
+
+The next phase of development focuses on separating market data ingestion, sequencing, distribution, and persistence into independent components.
+
+![Target market data architecture](../docs/imgs/mdp-target.png)
+
+- Introduce asynchronous market data publication using Aeron IPC and Simple Binary Encoding (SBE).
+- Implement a tickerplant that sequences normalized market data from multiple feed handlers and publishes a canonical event stream.
+- Introduce independent database persistence with batched writes.
+- Record and replay market data using Aeron Archive.
+- Extend venue support, beginning with Databento for equities.
+
+The existing source/sink abstraction provides the foundation for this transition, allowing direct database persistence to be replaced by an Aeron publisher without restructuring the core ingestion pipeline.
